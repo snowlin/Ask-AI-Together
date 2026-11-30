@@ -1433,3 +1433,38 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
+
+/* ── 圆桌讨论 ───────────────────────────────────────────────── */
+.btn-roundtable {
+  position: relative;
+  background:
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(135deg, rgba(228, 240, 255, 0.9), rgba(226, 255, 243, 0.9) 55%, rgba(240, 232, 255, 0.92));
+  border-color: rgba(255, 255, 255, 0.6);
+  color: #3d405b;
+  box-shadow: 0 8px 18px rgba(96, 142, 203, 0.16);
+}
+
+.btn-roundtable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 24px rgba(96, 142, 203, 0.22);
+}
+
+:root[data-theme="dark"] .btn-roundtable {
+  background:
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(135deg, rgba(30, 56, 84, 0.92), rgba(26, 74, 66, 0.92) 52%, rgba(56, 40, 84, 0.9));
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #e8f0ff;
+}
+
+.btn-roundtable.is-running {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+  animation: roundtable-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes roundtable-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.58; }
+}
