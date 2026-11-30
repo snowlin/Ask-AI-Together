@@ -91,6 +91,7 @@ const combineFollowupTextEl = document.getElementById("combine-followup-text");
 const combineFollowupStatusEl = document.getElementById("combine-followup-status");
 const usageShortcutExitKeyEl = document.getElementById("usage-shortcut-exit-key");
 const combineLatestBtnEl = document.getElementById("combine-latest");
+const roundtableBtnEl = document.getElementById("roundtable");
 const sendBtnEl = document.getElementById("send");
 const sendStatusEl = document.getElementById("send-status");
 
@@ -105,6 +106,21 @@ const I18N = {
     combine_latest_loading: "汇总中…",
     combine_latest_prompt_hint: "请在这里写你的要求",
     combine_latest_unavailable: "[未获取到回复]",
+    roundtable: "圆桌讨论",
+    roundtable_title: "圆桌讨论（两轮）",
+    roundtable_running: "圆桌进行中，点击停止",
+    roundtable_status_round1: "圆桌第 1 轮：等待 {sites} 生成完成（{done}/{total}）",
+    roundtable_status_round2: "圆桌第 2 轮：等待彼此回应（{done}/{total}）",
+    roundtable_status_collect2: "第 1 轮完成，正在把彼此的回答发给各家…",
+    roundtable_no_responses: "第 1 轮没有取到任何回复，圆桌已停止。",
+    roundtable_cancelled: "圆桌已停止。",
+    roundtable_done: "圆桌完成，第 2 轮回答已汇总到输入框。",
+    roundtable_need_prompt: "请先输入问题，再开始圆桌。",
+    roundtable_need_sites: "圆桌至少需要一个分屏站点参与。",
+    roundtable_round2_lead: "我同时把同一个问题发给了多个 AI，原问题是：",
+    roundtable_round2_answers: "以下是其他 AI 的回答，供你对照：",
+    roundtable_round2_ask: "请只针对分歧作答：\n1. 列出你不认同对方观点的关键点，并说明理由；\n2. 如果对方的论证说服了你，明确写出你修正后的结论；\n3. 最后给出你的最终结论（不要复述双方已经一致的部分）。",
+    roundtable_result_header: "【圆桌第 2 轮对照】原问题：{prompt}",
     minimize_input: "收起输入框",
     restore_input: "恢复输入框",
     new_chat: "新聊天",
@@ -130,6 +146,7 @@ const I18N = {
     usage_shortcut_at: "@ 选择单独 AI 作为发送目标",
     usage_shortcut_hash: "# 选择并放大单个 AI",
     usage_icon_summary: "汇总图标会抓取当前各 AI 最新回复，并整理到输入框里，供你继续写要求。",
+    usage_icon_roundtable: "圆桌图标会自动跑两轮：先广播原问题，等各家答完后把彼此的回答发给对方，让它们只针对分歧重答，最后把第 2 轮回答汇总到输入框。",
     usage_icon_settings: "设置图标用于选择站点、布局、语言和历史摘要配置。",
     usage_icon_history: "历史图标用于查看并恢复之前保存的会话入口。",
     usage_icon_new_chat: "新聊天图标会通知当前已打开的站点新建会话。",
@@ -223,6 +240,21 @@ const I18N = {
     combine_latest_loading: "Combining…",
     combine_latest_prompt_hint: "Write your request here",
     combine_latest_unavailable: "[Unavailable]",
+    roundtable: "Roundtable",
+    roundtable_title: "Roundtable (2 rounds)",
+    roundtable_running: "Roundtable running — click to stop",
+    roundtable_status_round1: "Round 1: waiting for {sites} to finish ({done}/{total})",
+    roundtable_status_round2: "Round 2: waiting for cross-replies ({done}/{total})",
+    roundtable_status_collect2: "Round 1 done — sending each answer to the others…",
+    roundtable_no_responses: "Round 1 returned no usable answers. Roundtable stopped.",
+    roundtable_cancelled: "Roundtable stopped.",
+    roundtable_done: "Roundtable finished — round 2 answers are in the input box.",
+    roundtable_need_prompt: "Type a question before starting the roundtable.",
+    roundtable_need_sites: "A roundtable needs at least one pane site.",
+    roundtable_round2_lead: "I sent the same question to several AIs at once. The question was:",
+    roundtable_round2_answers: "Here are the other AIs' answers for comparison:",
+    roundtable_round2_ask: "Answer only where you disagree:\n1. List the points you do not accept and why;\n2. If their reasoning changed your mind, state your corrected conclusion explicitly;\n3. End with your final conclusion (do not repeat what both sides already agree on).",
+    roundtable_result_header: "[Roundtable · round 2 comparison] Original question: {prompt}",
     minimize_input: "Collapse input",
     restore_input: "Restore input",
     new_chat: "New Chat",
@@ -248,6 +280,7 @@ const I18N = {
     usage_shortcut_at: "@ targets one AI for sending",
     usage_shortcut_hash: "# picks and expands one AI pane",
     usage_icon_summary: "The summary icon pulls the latest reply from each current AI and formats them into the prompt for follow-up instructions.",
+    usage_icon_roundtable: "The roundtable icon runs two rounds: broadcast the question, wait for every AI to finish, send each answer to the others so they re-answer only where they disagree, then put round 2's answers in the prompt box.",
     usage_icon_settings: "The settings icon opens site, layout, language, and history summary configuration.",
     usage_icon_history: "The history icon opens saved session entries so you can jump back into them.",
     usage_icon_new_chat: "The new chat icon asks the currently open sites to start a fresh conversation.",
@@ -1652,10 +1685,11 @@ function buildCombinedLatestPrompt(sections, existingPrompt = "") {
   return `${body}\n\n---------\n\n${footer}`;
 }
 
-async function collectLatestResponses(siteIds) {
+async function collectLatestResponses(siteIds, options = {}) {
   const targetSiteIds = Array.isArray(siteIds) ? siteIds.filter((siteId) => getSiteById(siteId)) : [];
   if (!targetSiteIds.length) return [];
 
+  const timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : 2500;
   const requestId = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   const responses = new Map();
   return new Promise((resolve) => {
@@ -1673,7 +1707,7 @@ async function collectLatestResponses(siteIds) {
           };
         })
       );
-    }, 2500);
+    }, timeoutMs);
 
     pendingLatestResponseRequests.set(requestId, {
       siteIds: new Set(targetSiteIds),
@@ -1770,6 +1804,222 @@ async function combineLatestResponsesIntoPrompt() {
       combineLatestBtnEl.setAttribute("title", t("combine_latest"));
       combineLatestBtnEl.setAttribute("aria-label", t("combine_latest"));
     }
+  }
+}
+
+/* ── 圆桌讨论（两轮）──────────────────────────────────────────────
+ * 第 1 轮：广播原问题，等各家写完；
+ * 第 2 轮：把彼此的回答拼进 prompt 再发一轮，只让它针对分歧重答；
+ * 收尾：把第 2 轮回答整理成并列对照放进输入框（不自动发送）。
+ * 完成判定不依赖站点是否暴露 stop 按钮，而是「文本相对发送前的基线变了，
+ * 且连续两次轮询不再变化」；一直不回复的站点超时后放行，避免整轮卡死。
+ */
+const ROUNDTABLE_POLL_MS = 1200;
+const ROUNDTABLE_FIRST_POLL_MS = 3500;
+const ROUNDTABLE_STABLE_POLLS = 2;
+const ROUNDTABLE_EMPTY_GIVEUP_MS = 30000;
+const ROUNDTABLE_STALE_GIVEUP_MS = 60000;
+const ROUNDTABLE_ROUND_TIMEOUT_MS = 150000;
+const ROUNDTABLE_COLLECT_TIMEOUT_MS = 1000;
+
+let roundtableRun = null;
+
+function roundtableWait(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function setRoundtableButtonState(running) {
+  if (!roundtableBtnEl) return;
+  roundtableBtnEl.classList.toggle("is-running", running);
+  const key = running ? "roundtable_running" : "roundtable_title";
+  roundtableBtnEl.setAttribute("title", t(key));
+  roundtableBtnEl.setAttribute("aria-label", t(key));
+}
+
+async function waitActiveSendSettled() {
+  const deadline = Date.now() + SEND_PROGRESS_TIMEOUT_MS + 5000;
+  while (activeSendRequest && Date.now() < deadline) {
+    await roundtableWait(120);
+  }
+}
+
+async function collectRoundtableBaseline(siteIds) {
+  const sections = await collectLatestResponses(siteIds, { timeoutMs: 1500 });
+  return new Map(sections.map((section) => [section.siteId, normalizeCollectedResponseText(section.text)]));
+}
+
+async function waitRoundtableRound(run, siteIds, statusKey, baselineBySite) {
+  const startedAt = Date.now();
+  const states = new Map();
+  const sites = sendingSiteLabel(siteIds);
+  let ready = 0;
+
+  const syncStatus = () => {
+    if (run.cancelled) return;
+    // 圆桌期间锁住发送按钮：插入一条游离消息会打乱轮次判定。
+    if (sendBtnEl) sendBtnEl.disabled = true;
+    setSendStatus(formatText(t(statusKey), { sites, done: ready, total: siteIds.length }), true);
+  };
+  syncStatus();
+
+  while (!run.cancelled) {
+    const elapsed = Date.now() - startedAt;
+    if (elapsed >= ROUNDTABLE_ROUND_TIMEOUT_MS) break;
+    await roundtableWait(elapsed < ROUNDTABLE_FIRST_POLL_MS ? ROUNDTABLE_FIRST_POLL_MS - elapsed : ROUNDTABLE_POLL_MS);
+    if (run.cancelled) break;
+
+    const sections = await collectLatestResponses(siteIds, { timeoutMs: ROUNDTABLE_COLLECT_TIMEOUT_MS });
+    if (run.cancelled) break;
+    const textBySite = new Map(sections.map((section) => [section.siteId, normalizeCollectedResponseText(section.text)]));
+
+    ready = 0;
+    siteIds.forEach((siteId) => {
+      const text = textBySite.get(siteId) || "";
+      const prev = states.get(siteId) || { text: "", stable: 0, emptySince: Date.now() };
+      const baseline = String(baselineBySite?.get(siteId) || "");
+
+      if (!text) {
+        const emptySince = prev.emptySince || Date.now();
+        states.set(siteId, { text: "", stable: 0, emptySince });
+        if (Date.now() - emptySince >= ROUNDTABLE_EMPTY_GIVEUP_MS) ready += 1;
+        return;
+      }
+
+      // 还是发送前那条旧答案：既不算就绪，也不累积稳定计数。
+      if (baseline && text === baseline) {
+        states.set(siteId, { text, stable: 0, emptySince: 0 });
+        if (Date.now() - startedAt >= ROUNDTABLE_STALE_GIVEUP_MS) ready += 1;
+        return;
+      }
+
+      const stable = prev.text && prev.text === text ? prev.stable + 1 : 0;
+      states.set(siteId, { text, stable, emptySince: 0 });
+      if (stable >= ROUNDTABLE_STABLE_POLLS) ready += 1;
+    });
+
+    syncStatus();
+    if (ready >= siteIds.length) break;
+  }
+
+  return collectLatestResponses(siteIds, { timeoutMs: 2500 });
+}
+
+function buildRoundtablePrompt(original, sections) {
+  const answers = sections
+    .map(({ siteName, text }) => ({ siteName, text: normalizeCollectedResponseText(text) }))
+    // 空回答不能只留一个 [站点] 标题，否则第 2 轮会把空壳发给所有人。
+    .filter((section) => section.text)
+    .map(({ siteName, text }) => `[${siteName}]\n${text}`)
+    .join("\n\n---------\n\n");
+  if (!answers) return "";
+  return [
+    t("roundtable_round2_lead"),
+    String(original || "").trim(),
+    t("roundtable_round2_answers"),
+    answers,
+    "---------",
+    t("roundtable_round2_ask")
+  ].join("\n\n");
+}
+
+function buildRoundtableComparison(original, sections) {
+  const flatOriginal = String(original || "").trim().replaceAll(/\s+/g, " ");
+  const header = formatText(t("roundtable_result_header"), {
+    prompt: flatOriginal.length > 120 ? `${flatOriginal.slice(0, 120)}…` : flatOriginal
+  });
+  const body = sections
+    .map(({ siteName, text }) => `[${siteName}]\n${normalizeCollectedResponseText(text) || t("combine_latest_unavailable")}`)
+    .join("\n\n---------\n\n");
+  return `${header}\n\n${body}`.trim();
+}
+
+function clearSentAttachments() {
+  pendingAttachments = [];
+  renderAttachmentChips();
+}
+
+async function runRoundtable() {
+  if (roundtableRun) {
+    roundtableRun.cancelled = true;
+    setSendStatus(t("roundtable_cancelled"), false);
+    window.setTimeout(() => {
+      if (!roundtableRun) setSendStatus("", false);
+    }, 2500);
+    return;
+  }
+
+  const message = promptEl.value.trim();
+  if (!message) {
+    setSendStatus(t("roundtable_need_prompt"), false);
+    return;
+  }
+  const requestedSiteIds = currentTargetSiteIds();
+  // 独立窗口站点没有 iframe，收不到广播也不会回传回复，必须先剔除。
+  const runSiteIds = requestedSiteIds.filter((siteId) => !isStandaloneSite(siteId));
+  if (!runSiteIds.length) {
+    setSendStatus(t("roundtable_need_sites"), false);
+    return;
+  }
+  const skippedStandalone = requestedSiteIds.filter((siteId) => isStandaloneSite(siteId));
+  if (skippedStandalone.length) {
+    setSendStatus(formatText(t("standalone_skipped"), { sites: sendingSiteLabel(skippedStandalone) }), false);
+  }
+
+  const run = { cancelled: false, original: message, siteIds: [...runSiteIds] };
+  roundtableRun = run;
+  setRoundtableButtonState(true);
+  try {
+    // 先记下“发送前各自的最新回答”，否则第 1 轮会把旧答案误当成新回复。
+    const baseline = await collectRoundtableBaseline(run.siteIds);
+    if (run.cancelled) return;
+
+    const firstRound = await dispatchPromptToSites(message, run.siteIds, [], { broadcastAll: false });
+    if (!firstRound.ok) return;
+    clearSentAttachments();
+
+    await waitActiveSendSettled();
+    if (run.cancelled) return;
+
+    const roundOne = await waitRoundtableRound(run, run.siteIds, "roundtable_status_round1", baseline);
+    if (run.cancelled) return;
+
+    const usable = roundOne.filter((section) => normalizeCollectedResponseText(section.text));
+    const roundTwoPrompt = usable.length ? buildRoundtablePrompt(run.original, usable) : "";
+    if (!roundTwoPrompt) {
+      setSendStatus(t("roundtable_no_responses"), false);
+      return;
+    }
+
+    const roundTwoBaseline = new Map(
+      roundOne.map((section) => [section.siteId, normalizeCollectedResponseText(section.text)])
+    );
+
+    setSendStatus(t("roundtable_status_collect2"), true);
+    const secondRound = await dispatchPromptToSites(roundTwoPrompt, run.siteIds, [], { broadcastAll: false });
+    if (!secondRound.ok) return;
+
+    await waitActiveSendSettled();
+    if (run.cancelled) return;
+
+    const roundTwo = await waitRoundtableRound(run, run.siteIds, "roundtable_status_round2", roundTwoBaseline);
+    if (run.cancelled) return;
+
+    const comparison = buildRoundtableComparison(run.original, roundTwo);
+    const currentText = String(promptEl.value || "").trim();
+    // 输入框还是原问题（或空）就直接替换；用户中途输入了别的内容则追加，避免覆盖。
+    promptEl.value = !currentText || currentText === run.original
+      ? comparison
+      : `${currentText}\n\n${comparison}`;
+    autoResizePrompt();
+    keepPromptFocus();
+    setSendStatus(t("roundtable_done"), false);
+    window.setTimeout(() => {
+      if (!roundtableRun) setSendStatus("", false);
+    }, 3000);
+  } finally {
+    roundtableRun = null;
+    setRoundtableButtonState(false);
+    if (sendBtnEl && !activeSendRequest) sendBtnEl.disabled = false;
   }
 }
 
@@ -2029,7 +2279,61 @@ function refreshMentionDropdown() {
   mentionDropdownEl.classList.remove("hidden");
 }
 
+/**
+ * 把一条消息广播到指定站点，并把这次发送写进历史。
+ * 普通发送与圆桌都走这里，区别只在于调用方是否清空输入框。
+ */
+async function dispatchPromptToSites(message, targetSiteIds, files = [], options = {}) {
+  const ids = Array.isArray(targetSiteIds) ? targetSiteIds.filter((siteId) => getSiteById(siteId)) : [];
+  if (!ids.length) return { ok: false, targetSiteIds: [] };
+  if (activeSendRequest && pendingSendSubmittedCount(activeSendRequest) < activeSendRequest.siteIds.length) {
+    return { ok: false, targetSiteIds: [] };
+  }
+
+  const broadcastAll = options.broadcastAll === undefined ? !mentionSiteIds.length : Boolean(options.broadcastAll);
+  const requestId = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  startSendingFeedback(ids, requestId);
+  await flushUiFrame();
+
+  legacyRuntimeSendContext = { requestId, broadcastAll };
+  try {
+    legacyRuntimeTransport.sendPrompt(ids, message);
+  } finally {
+    legacyRuntimeSendContext = null;
+  }
+
+  const currentUrls = urlsForSelectedSites(ids);
+  const shouldStoreHistory = Boolean(message);
+  if (shouldStoreHistory) {
+    const existing = hasNonDefaultTargetUrl(ids, currentUrls)
+      ? await findLatestMatchingHistory(ids, currentUrls)
+      : null;
+    if (!existing || files.length) {
+      const historyPrompt = message || t("image_placeholder_history");
+      const entry = await appendHistory(historyPrompt, ids);
+      pendingHistoryBySite = {};
+      const now = Date.now();
+      ids.forEach((siteId) => {
+        pendingHistoryBySite[siteId] = {
+          entryId: entry.id,
+          baselineUrl: String(currentUrls[siteId] || ""),
+          expireAt: now + HISTORY_URL_PATCH_WINDOW_MS
+        };
+      });
+    } else if (isNewChatHistoryPrompt(existing.prompt)) {
+      await upgradeNewChatHistoryEntry(existing.id, message, ids);
+      pendingHistoryBySite = {};
+    }
+  } else {
+    pendingHistoryBySite = {};
+  }
+
+  return { ok: true, targetSiteIds: ids, requestId };
+}
+
 async function onSend() {
+  // 圆桌进行中不接受手动发送，否则会插入一条游离消息，打乱轮次判定。
+  if (roundtableRun) return;
   if (activeSendRequest && pendingSendSubmittedCount(activeSendRequest) < activeSendRequest.siteIds.length) return;
   const message = promptEl.value.trim();
   const files = pendingAttachments.map((item) => ({
@@ -2052,42 +2356,8 @@ async function onSend() {
   }
   if (!targetSiteIds.length) return;
 
-  const requestId = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  startSendingFeedback(targetSiteIds, requestId);
-  await flushUiFrame();
-
-  legacyRuntimeSendContext = { requestId, broadcastAll: !mentionSiteIds.length };
-  try {
-    legacyRuntimeTransport.sendPrompt(targetSiteIds, message);
-  } finally {
-    legacyRuntimeSendContext = null;
-  }
-
-  const currentUrls = urlsForSelectedSites(targetSiteIds);
-  const shouldStoreHistory = Boolean(message);
-  if (shouldStoreHistory) {
-    const existing = hasNonDefaultTargetUrl(targetSiteIds, currentUrls)
-      ? await findLatestMatchingHistory(targetSiteIds, currentUrls)
-      : null;
-    if (!existing || files.length) {
-      const historyPrompt = message || t("image_placeholder_history");
-      const entry = await appendHistory(historyPrompt, targetSiteIds);
-      pendingHistoryBySite = {};
-      const now = Date.now();
-      targetSiteIds.forEach((siteId) => {
-        pendingHistoryBySite[siteId] = {
-          entryId: entry.id,
-          baselineUrl: String(currentUrls[siteId] || ""),
-          expireAt: now + HISTORY_URL_PATCH_WINDOW_MS
-        };
-      });
-    } else if (isNewChatHistoryPrompt(existing.prompt)) {
-      await upgradeNewChatHistoryEntry(existing.id, message, targetSiteIds);
-      pendingHistoryBySite = {};
-    }
-  } else {
-    pendingHistoryBySite = {};
-  }
+  const dispatched = await dispatchPromptToSites(message, targetSiteIds, files);
+  if (!dispatched.ok) return;
 
   promptEl.value = "";
   pendingAttachments = [];
@@ -2589,6 +2859,9 @@ function bindEvents() {
   });
   combineLatestBtnEl?.addEventListener("click", () => {
     void combineLatestResponsesIntoPrompt();
+  });
+  roundtableBtnEl?.addEventListener("click", () => {
+    void runRoundtable();
   });
 
   mediaDark.addEventListener("change", () => {
