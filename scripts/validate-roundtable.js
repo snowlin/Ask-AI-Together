@@ -58,6 +58,21 @@ assert.doesNotMatch(extractFunction(legacyApp, "dispatchPromptToSites"), /prompt
 assert.match(legacyApp, /if \(roundtableRun\) return;/);
 assert.match(legacyApp, /const baseline = await collectRoundtableBaseline\(run\.siteIds\);/);
 
+// 结果必须落在可关闭的面板里，不能再塞进输入框：输入框塞满后既盖住分屏，
+// 又没有关闭入口，回车还会把整段对照广播给所有站点。
+assert.match(legacyHtml, /id="roundtable-result"/);
+assert.match(legacyHtml, /id="roundtable-result-close"/);
+assert.match(legacyHtml, /id="roundtable-result-copy"/);
+assert.match(legacyHtml, /id="roundtable-result-insert"/);
+assert.match(legacyCss, /\.roundtable-result\.hidden/);
+const runRoundtableSource = extractFunction(legacyApp, "runRoundtable");
+assert.match(runRoundtableSource, /showRoundtableResult\(comparison\)/);
+assert.doesNotMatch(runRoundtableSource, /promptEl\.value = /, "圆桌结果不应再写进输入框");
+// 停止按钮必须立刻收尾：只置 cancelled 位的话，等待循环要等下一轮才退出，看起来像「关不掉」
+assert.match(runRoundtableSource, /roundtableRun = null;\n\s*run\.cancelled = true;/);
+assert.match(legacyApp, /roundtableResultCloseEl\?\.addEventListener\("click"/);
+assert.match(legacyApp, /e\.key === "Escape" && roundtableResultEl/);
+
 /* ── 2. i18n 两种语言都要有 ───────────────────────────────── */
 const zhBlock = legacyApp.slice(legacyApp.indexOf("  zh: {"), legacyApp.indexOf("  en: {"));
 const enBlock = legacyApp.slice(legacyApp.indexOf("  en: {"));
@@ -77,6 +92,13 @@ const roundtableKeys = [
   "roundtable_round2_answers",
   "roundtable_round2_ask",
   "roundtable_result_header",
+  "roundtable_result_title",
+  "roundtable_result_copy",
+  "roundtable_result_insert",
+  "roundtable_result_close",
+  "roundtable_result_copied",
+  "roundtable_result_inserted",
+  "roundtable_result_empty",
   "usage_icon_roundtable"
 ];
 for (const key of roundtableKeys) {

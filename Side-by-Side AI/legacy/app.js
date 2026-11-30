@@ -92,6 +92,11 @@ const combineFollowupStatusEl = document.getElementById("combine-followup-status
 const usageShortcutExitKeyEl = document.getElementById("usage-shortcut-exit-key");
 const combineLatestBtnEl = document.getElementById("combine-latest");
 const roundtableBtnEl = document.getElementById("roundtable");
+const roundtableResultEl = document.getElementById("roundtable-result");
+const roundtableResultBodyEl = document.getElementById("roundtable-result-body");
+const roundtableResultCopyEl = document.getElementById("roundtable-result-copy");
+const roundtableResultInsertEl = document.getElementById("roundtable-result-insert");
+const roundtableResultCloseEl = document.getElementById("roundtable-result-close");
 const sendBtnEl = document.getElementById("send");
 const sendStatusEl = document.getElementById("send-status");
 
@@ -114,13 +119,20 @@ const I18N = {
     roundtable_status_collect2: "第 1 轮完成，正在把彼此的回答发给各家…",
     roundtable_no_responses: "第 1 轮没有取到任何回复，圆桌已停止。",
     roundtable_cancelled: "圆桌已停止。",
-    roundtable_done: "圆桌完成，第 2 轮回答已汇总到输入框。",
+    roundtable_done: "圆桌完成，第 2 轮回答已放到结果面板。",
     roundtable_need_prompt: "请先输入问题，再开始圆桌。",
     roundtable_need_sites: "圆桌至少需要一个分屏站点参与。",
     roundtable_round2_lead: "我同时把同一个问题发给了多个 AI，原问题是：",
     roundtable_round2_answers: "以下是其他 AI 的回答，供你对照：",
     roundtable_round2_ask: "请只针对分歧作答：\n1. 列出你不认同对方观点的关键点，并说明理由；\n2. 如果对方的论证说服了你，明确写出你修正后的结论；\n3. 最后给出你的最终结论（不要复述双方已经一致的部分）。",
     roundtable_result_header: "【圆桌第 2 轮对照】原问题：{prompt}",
+    roundtable_result_title: "圆桌第 2 轮对照",
+    roundtable_result_copy: "复制",
+    roundtable_result_insert: "放入输入框",
+    roundtable_result_close: "关闭结果面板",
+    roundtable_result_copied: "已复制到剪贴板。",
+    roundtable_result_inserted: "已放入输入框，可以修改后再发送。",
+    roundtable_result_empty: "第 2 轮没有取到任何回复。",
     minimize_input: "收起输入框",
     restore_input: "恢复输入框",
     new_chat: "新聊天",
@@ -248,13 +260,20 @@ const I18N = {
     roundtable_status_collect2: "Round 1 done — sending each answer to the others…",
     roundtable_no_responses: "Round 1 returned no usable answers. Roundtable stopped.",
     roundtable_cancelled: "Roundtable stopped.",
-    roundtable_done: "Roundtable finished — round 2 answers are in the input box.",
+    roundtable_done: "Roundtable finished — round 2 answers are in the result panel.",
     roundtable_need_prompt: "Type a question before starting the roundtable.",
     roundtable_need_sites: "A roundtable needs at least one pane site.",
     roundtable_round2_lead: "I sent the same question to several AIs at once. The question was:",
     roundtable_round2_answers: "Here are the other AIs' answers for comparison:",
     roundtable_round2_ask: "Answer only where you disagree:\n1. List the points you do not accept and why;\n2. If their reasoning changed your mind, state your corrected conclusion explicitly;\n3. End with your final conclusion (do not repeat what both sides already agree on).",
     roundtable_result_header: "[Roundtable · round 2 comparison] Original question: {prompt}",
+    roundtable_result_title: "Round 2 comparison",
+    roundtable_result_copy: "Copy",
+    roundtable_result_insert: "Put in input",
+    roundtable_result_close: "Close result panel",
+    roundtable_result_copied: "Copied to clipboard.",
+    roundtable_result_inserted: "Moved to the input box — edit it, then send.",
+    roundtable_result_empty: "Round 2 returned no usable answers.",
     minimize_input: "Collapse input",
     restore_input: "Restore input",
     new_chat: "New Chat",
@@ -1824,8 +1843,23 @@ const ROUNDTABLE_COLLECT_TIMEOUT_MS = 1000;
 
 let roundtableRun = null;
 
-function roundtableWait(ms) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+function roundtableWait(ms, run = null) {
+  // 每 120ms 检查一次取消位：用户点停止后不必等满整段超时。
+  return new Promise((resolve) => {
+    if (run?.cancelled) {
+      resolve();
+      return;
+    }
+    const startedAt = Date.now();
+    const tick = () => {
+      if (run?.cancelled || Date.now() - startedAt >= ms) {
+        resolve();
+        return;
+      }
+      window.setTimeout(tick, Math.min(120, ms));
+    };
+    window.setTimeout(tick, Math.min(120, ms));
+  });
 }
 
 function setRoundtableButtonState(running) {
@@ -1836,10 +1870,10 @@ function setRoundtableButtonState(running) {
   roundtableBtnEl.setAttribute("aria-label", t(key));
 }
 
-async function waitActiveSendSettled() {
+async function waitActiveSendSettled(run) {
   const deadline = Date.now() + SEND_PROGRESS_TIMEOUT_MS + 5000;
-  while (activeSendRequest && Date.now() < deadline) {
-    await roundtableWait(120);
+  while (!run?.cancelled && activeSendRequest && Date.now() < deadline) {
+    await roundtableWait(120, run);
   }
 }
 
@@ -1865,7 +1899,7 @@ async function waitRoundtableRound(run, siteIds, statusKey, baselineBySite) {
   while (!run.cancelled) {
     const elapsed = Date.now() - startedAt;
     if (elapsed >= ROUNDTABLE_ROUND_TIMEOUT_MS) break;
-    await roundtableWait(elapsed < ROUNDTABLE_FIRST_POLL_MS ? ROUNDTABLE_FIRST_POLL_MS - elapsed : ROUNDTABLE_POLL_MS);
+    await roundtableWait(elapsed < ROUNDTABLE_FIRST_POLL_MS ? ROUNDTABLE_FIRST_POLL_MS - elapsed : ROUNDTABLE_POLL_MS, run);
     if (run.cancelled) break;
 
     const sections = await collectLatestResponses(siteIds, { timeoutMs: ROUNDTABLE_COLLECT_TIMEOUT_MS });
@@ -1938,9 +1972,73 @@ function clearSentAttachments() {
   renderAttachmentChips();
 }
 
+/* ── 圆桌结果面板 ──────────────────────────────────────────────
+ * 结果不再塞进输入框：输入框是拿来打字的，塞一段几千字进去既盖住分屏，
+ * 又没有关闭入口（回车还会把整段对照广播出去）。改成独立面板，可关闭/复制/按需放入输入框。
+ */
+let roundtableResultText = "";
+
+function showRoundtableResult(text) {
+  const body = String(text || "").trim();
+  roundtableResultText = body;
+  if (!roundtableResultEl || !roundtableResultBodyEl) return;
+  roundtableResultBodyEl.textContent = body || t("roundtable_result_empty");
+  roundtableResultEl.classList.remove("hidden");
+  roundtableResultEl.classList.toggle("is-empty", !body);
+  roundtableResultBodyEl.scrollTop = 0;
+}
+
+function hideRoundtableResult() {
+  roundtableResultEl?.classList.add("hidden");
+}
+
+async function copyRoundtableResult() {
+  if (!roundtableResultText) return;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(roundtableResultText);
+    copied = true;
+  } catch (_error) {
+    copied = false;
+  }
+  if (!copied) {
+    // 剪贴板 API 在部分环境下被拒，退化为临时 textarea + execCommand。
+    const helper = document.createElement("textarea");
+    helper.value = roundtableResultText;
+    helper.setAttribute("readonly", "");
+    helper.style.position = "fixed";
+    helper.style.opacity = "0";
+    document.body.appendChild(helper);
+    helper.select();
+    try {
+      copied = document.execCommand("copy");
+    } catch (_error) {
+      copied = false;
+    }
+    helper.remove();
+  }
+  if (copied) setSendStatus(t("roundtable_result_copied"), false);
+}
+
+function insertRoundtableResultIntoPrompt() {
+  if (!roundtableResultText) return;
+  const current = String(promptEl.value || "").trim();
+  promptEl.value = current ? `${current}\n\n${roundtableResultText}` : roundtableResultText;
+  autoResizePrompt();
+  hideRoundtableResult();
+  keepPromptFocus();
+  setSendStatus(t("roundtable_result_inserted"), false);
+}
+
 async function runRoundtable() {
   if (roundtableRun) {
-    roundtableRun.cancelled = true;
+    // 立刻收尾：只把 cancelled 置位的话，正在等待发送/采集的那段要等到下一轮轮询
+    // 才会退出，用户在这十几秒里点按钮像没反应。
+    const run = roundtableRun;
+    roundtableRun = null;
+    run.cancelled = true;
+    setRoundtableButtonState(false);
+    if (sendBtnEl && !activeSendRequest) sendBtnEl.disabled = false;
     setSendStatus(t("roundtable_cancelled"), false);
     window.setTimeout(() => {
       if (!roundtableRun) setSendStatus("", false);
@@ -1977,7 +2075,7 @@ async function runRoundtable() {
     if (!firstRound.ok) return;
     clearSentAttachments();
 
-    await waitActiveSendSettled();
+    await waitActiveSendSettled(run);
     if (run.cancelled) return;
 
     const roundOne = await waitRoundtableRound(run, run.siteIds, "roundtable_status_round1", baseline);
@@ -1998,28 +2096,26 @@ async function runRoundtable() {
     const secondRound = await dispatchPromptToSites(roundTwoPrompt, run.siteIds, [], { broadcastAll: false });
     if (!secondRound.ok) return;
 
-    await waitActiveSendSettled();
+    await waitActiveSendSettled(run);
     if (run.cancelled) return;
 
     const roundTwo = await waitRoundtableRound(run, run.siteIds, "roundtable_status_round2", roundTwoBaseline);
     if (run.cancelled) return;
 
     const comparison = buildRoundtableComparison(run.original, roundTwo);
-    const currentText = String(promptEl.value || "").trim();
-    // 输入框还是原问题（或空）就直接替换；用户中途输入了别的内容则追加，避免覆盖。
-    promptEl.value = !currentText || currentText === run.original
-      ? comparison
-      : `${currentText}\n\n${comparison}`;
-    autoResizePrompt();
-    keepPromptFocus();
+    // 结果进独立面板，不动输入框里用户已经写的东西。
+    showRoundtableResult(comparison);
     setSendStatus(t("roundtable_done"), false);
     window.setTimeout(() => {
       if (!roundtableRun) setSendStatus("", false);
     }, 3000);
   } finally {
-    roundtableRun = null;
-    setRoundtableButtonState(false);
-    if (sendBtnEl && !activeSendRequest) sendBtnEl.disabled = false;
+    // 用户中途停掉时 roundtableRun 已经被置空，这里不能再覆盖新一轮的状态。
+    if (roundtableRun === run) {
+      roundtableRun = null;
+      setRoundtableButtonState(false);
+      if (sendBtnEl && !activeSendRequest) sendBtnEl.disabled = false;
+    }
   }
 }
 
@@ -2368,9 +2464,21 @@ async function onSend() {
   keepPromptFocus();
 }
 
+/**
+ * 输入框高度上限按视口收敛：只看 200px 的话，小窗口里输入框会盖掉半个分屏。
+ * 内容超出上限时改为内部滚动，不再继续长高。
+ */
+function promptMaxHeight() {
+  const raw = parseFloat(window.getComputedStyle(promptEl).maxHeight);
+  return Number.isFinite(raw) && raw > 0 ? raw : 200;
+}
+
 function autoResizePrompt() {
   promptEl.style.height = "auto";
-  promptEl.style.height = `${Math.min(promptEl.scrollHeight, 200)}px`;
+  const max = promptMaxHeight();
+  const next = Math.min(promptEl.scrollHeight, max);
+  promptEl.style.height = `${next}px`;
+  promptEl.style.overflowY = promptEl.scrollHeight > max + 1 ? "auto" : "hidden";
 }
 
 function runPanelOpenAnimation(panelEl) {
@@ -2643,6 +2751,11 @@ function bindEvents() {
       }
     }
 
+    if (e.key === "Escape" && roundtableResultEl && !roundtableResultEl.classList.contains("hidden")) {
+      e.preventDefault();
+      hideRoundtableResult();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void onSend();
@@ -2862,6 +2975,16 @@ function bindEvents() {
   });
   roundtableBtnEl?.addEventListener("click", () => {
     void runRoundtable();
+  });
+  roundtableResultCloseEl?.addEventListener("click", () => {
+    hideRoundtableResult();
+    keepPromptFocus();
+  });
+  roundtableResultCopyEl?.addEventListener("click", () => {
+    void copyRoundtableResult();
+  });
+  roundtableResultInsertEl?.addEventListener("click", () => {
+    insertRoundtableResultIntoPrompt();
   });
 
   mediaDark.addEventListener("change", () => {
