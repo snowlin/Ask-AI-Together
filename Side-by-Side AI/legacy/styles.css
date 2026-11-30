@@ -1433,3 +1433,83 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
+
+/* ── 独立窗口站点：占位面板 ───────────────────────────────────── */
+.pane-toolbar .pane-standalone-btn,
+.pane-toolbar .pane-standalone-focus-btn,
+.pane-toolbar .pane-standalone-back-btn {
+  position: static;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
+  flex-shrink: 0;
+}
+
+.pane-toolbar .pane-standalone-btn {
+  order: -1;
+}
+
+.pane-toolbar .pane-standalone-btn:hover,
+.pane-toolbar .pane-standalone-focus-btn:hover,
+.pane-toolbar .pane-standalone-back-btn:hover {
+  background: var(--surface-2);
+}
+
+.pane-toolbar .pane-standalone-btn .icon,
+.pane-toolbar .pane-standalone-focus-btn .icon,
+.pane-toolbar .pane-standalone-back-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.pane.is-standalone {
+  background: var(--bg);
+}
+
+.pane-standalone-body {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+
+.pane-standalone-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pane-standalone-desc {
+  max-width: 340px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.pane-standalone-launch {
+  margin-top: 4px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--trans);
+}
+
+.pane-standalone-launch:hover {
+  background: var(--surface-2);
+}

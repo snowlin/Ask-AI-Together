@@ -12,7 +12,8 @@ const STORAGE_KEYS = {
   panesPerRow: "oa_panes_per_row",
   launchMode: "oa_mode",
   combineFollowupEnabled: "oa_combine_followup_enabled",
-  combineFollowupText: "oa_combine_followup_text"
+  combineFollowupText: "oa_combine_followup_text",
+  standaloneSites: "oa_standalone_sites"
 };
 
 const providerCatalog = window.AskAiTogetherProviderCatalog;
@@ -54,6 +55,7 @@ let panesPerRow = 0;
 let launchMode = "legacy";
 let combineFollowupEnabled = false;
 let combineFollowupText = "";
+let standaloneSiteIds = [];
 let combineFollowupStatusTimer = 0;
 let inputBubbleCollapsed = false;
 const pendingLatestResponseRequests = new Map();
@@ -185,6 +187,13 @@ const I18N = {
     open_chat_tab: "新标签打开",
     focus_pane: "放大此站点",
     unfocus_pane: "退出放大",
+    standalone_enter: "改为独立窗口打开",
+    standalone_focus: "聚焦独立窗口",
+    standalone_back: "放回分屏",
+    standalone_launch: "打开窗口",
+    standalone_body_title: "此站点在独立窗口中运行",
+    standalone_body_desc: "点击工具栏图标可放回分屏。独立窗口的站点不参与广播，也不会出现在 @ 定向的发送目标里。",
+    standalone_skipped: "{sites} 已设为独立窗口，本次广播已跳过，请在窗口内手动发送。",
     panes_per_row: "每排站点数",
     panes_per_row_all: "全部并排",
     panes_per_row_1: "1 个",
@@ -296,6 +305,13 @@ const I18N = {
     open_chat_tab: "Open in new tab",
     focus_pane: "Expand this site",
     unfocus_pane: "Exit expanded view",
+    standalone_enter: "Open in its own window",
+    standalone_focus: "Focus the window",
+    standalone_back: "Return to split view",
+    standalone_launch: "Open window",
+    standalone_body_title: "This site runs in its own window",
+    standalone_body_desc: "Use the toolbar icon to bring it back into the split view. Sites in their own window are skipped by broadcast and by @ targeting.",
+    standalone_skipped: "{sites} open in their own window and were skipped by this broadcast. Send them from the window.",
     panes_per_row: "Panes per row",
     panes_per_row_all: "All in one row",
     panes_per_row_1: "1",
@@ -904,12 +920,18 @@ function renderPanes() {
 }
 
 function createPane(site) {
+  if (isStandaloneSite(site.id)) return createStandalonePane(site);
   const initialUrl = isHttpUrl(siteUrlState[site.id]) ? siteUrlState[site.id] : site.url;
   const pane = document.createElement("div");
   pane.className = "pane is-loading";
   pane.dataset.siteId = site.id;
   pane.innerHTML = `
     <div class="pane-toolbar">
+      <button type="button" class="pane-standalone-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("standalone_enter"))}" title="${escapeHtml(t("standalone_enter"))}">
+        <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.1" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="5" width="12" height="14" rx="2"/><path d="M15 9h4a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-4"/>
+        </svg>
+      </button>
       <button type="button" class="pane-open-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("open_chat_tab"))}" title="${escapeHtml(t("open_chat_tab"))}">
         <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.1" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M20 13v7H4V4h7"/>
@@ -943,6 +965,32 @@ function createPane(site) {
     toolbar.style.left = `${savedPos.left}px`;
     toolbar.style.top = `${savedPos.top}px`;
   }
+  return pane;
+}
+
+function createStandalonePane(site) {
+  const pane = document.createElement("div");
+  pane.className = "pane is-standalone";
+  pane.dataset.siteId = site.id;
+  pane.innerHTML = `
+    <div class="pane-toolbar">
+      <button type="button" class="pane-standalone-focus-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("standalone_focus"))}" title="${escapeHtml(t("standalone_focus"))}">
+        <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.1" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M20 13v7H4V4h7"/>
+        </svg>
+      </button>
+      <button type="button" class="pane-standalone-back-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("standalone_back"))}" title="${escapeHtml(t("standalone_back"))}">
+        <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.1" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>
+        </svg>
+      </button>
+    </div>
+    <div class="pane-standalone-body">
+      <div class="pane-standalone-title">${escapeHtml(site.name)}</div>
+      <div class="pane-standalone-desc">${escapeHtml(t("standalone_body_title"))}<br />${escapeHtml(t("standalone_body_desc"))}</div>
+      <button type="button" class="pane-standalone-launch" data-site-id="${escapeHtml(site.id)}">${escapeHtml(t("standalone_launch"))}</button>
+    </div>
+  `;
   return pane;
 }
 
@@ -1061,6 +1109,63 @@ async function loadCustomSites() {
 
 async function saveCustomSites() {
   await chrome.storage.local.set({ [STORAGE_KEYS.customSites]: customSites });
+}
+
+/** 独立窗口站点：这些站点不进 iframe 分屏，改为在浏览器窗口里原生运行。 */
+async function loadStandaloneSites() {
+  const data = await chrome.storage.local.get([STORAGE_KEYS.standaloneSites]);
+  const raw = data[STORAGE_KEYS.standaloneSites];
+  standaloneSiteIds = Array.isArray(raw) ? raw.map(String) : [];
+}
+
+function saveStandaloneSites() {
+  chrome.storage.local.set({ [STORAGE_KEYS.standaloneSites]: standaloneSiteIds });
+}
+
+function isStandaloneSite(siteId) {
+  return standaloneSiteIds.includes(String(siteId || ""));
+}
+
+/** 切换后要丢掉缓存的 pane，否则会复用旧的 iframe / 占位卡片。 */
+function setSiteStandalone(siteId, enabled) {
+  const id = String(siteId || "");
+  if (!id) return;
+  const has = isStandaloneSite(id);
+  if (enabled === has) return;
+  standaloneSiteIds = enabled ? [...standaloneSiteIds, id] : standaloneSiteIds.filter((item) => item !== id);
+  saveStandaloneSites();
+  paneCacheBySite.delete(id);
+  renderPanes();
+}
+
+function sameSiteHost(a, b) {
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    const norm = (h) => String(h || "").replace(/^www\./, "");
+    return norm(ua.hostname) === norm(ub.hostname);
+  } catch (_error) {
+    return false;
+  }
+}
+
+/** 找到该站点已打开的窗口就聚焦，否则新建一个。 */
+async function openSiteWindow(site) {
+  const url = isHttpUrl(siteUrlState[site.id]) ? siteUrlState[site.id] : site.url;
+  if (!isHttpUrl(url)) return;
+  try {
+    const tabs = await chrome.tabs.query({});
+    const hit = tabs.find((tab) => tab.url && sameSiteHost(tab.url, url) && tab.windowId != null);
+    if (hit) {
+      await chrome.windows.update(hit.windowId, { focused: true });
+      if (hit.id != null) await chrome.tabs.update(hit.id, { active: true });
+      return;
+    }
+    await chrome.windows.create({ url, focused: true, type: "normal", width: 1000, height: 920 });
+  } catch (error) {
+    console.warn("openSiteWindow failed", error);
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 }
 
 async function loadSiteOrder() {
@@ -1926,7 +2031,16 @@ async function onSend() {
   }));
   if (!message && !files.length) return;
 
-  const targetSiteIds = mentionSiteIds.length ? [...mentionSiteIds] : [...selectedSiteIds];
+  const requestedSiteIds = mentionSiteIds.length ? [...mentionSiteIds] : [...selectedSiteIds];
+  if (!requestedSiteIds.length) return;
+
+  // 独立窗口的站点没有 iframe，既收不到 postMessage 也不会上报进度：
+  // 必须在建立发送反馈之前就剔除，否则整次广播会等到 15s 超时。
+  const standaloneTargets = requestedSiteIds.filter((siteId) => isStandaloneSite(siteId));
+  const targetSiteIds = requestedSiteIds.filter((siteId) => !isStandaloneSite(siteId));
+  if (standaloneTargets.length) {
+    setSendStatus(formatText(t("standalone_skipped"), { sites: sendingSiteLabel(standaloneTargets) }), false);
+  }
   if (!targetSiteIds.length) return;
 
   const requestId = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
@@ -2152,6 +2266,30 @@ function bindEvents() {
   });
 
   panesEl.addEventListener("click", (event) => {
+    const standaloneEnter = event.target.closest(".pane-standalone-btn");
+    if (standaloneEnter) {
+      const siteId = standaloneEnter.getAttribute("data-site-id");
+      const site = siteId ? getSiteById(siteId) : null;
+      if (site) {
+        setSiteStandalone(siteId, true);
+        void openSiteWindow(site);
+      }
+      promptEl.focus();
+      return;
+    }
+    const standaloneFocus = event.target.closest(".pane-standalone-focus-btn, .pane-standalone-launch");
+    if (standaloneFocus) {
+      const siteId = standaloneFocus.getAttribute("data-site-id");
+      const site = siteId ? getSiteById(siteId) : null;
+      if (site) void openSiteWindow(site);
+      return;
+    }
+    const standaloneBack = event.target.closest(".pane-standalone-back-btn");
+    if (standaloneBack) {
+      const siteId = standaloneBack.getAttribute("data-site-id");
+      if (siteId) setSiteStandalone(siteId, false);
+      return;
+    }
     const openBtn = event.target.closest(".pane-open-btn");
     if (openBtn) {
       const siteId = openBtn.getAttribute("data-site-id");
@@ -2586,6 +2724,7 @@ async function init() {
   await loadPanesPerRow();
   await loadLaunchMode();
   await loadCombineFollowupConfig();
+  await loadStandaloneSites();
   applyI18n();
   normalizeOrderAndSelection();
   await saveSiteOrder();
