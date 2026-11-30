@@ -72,6 +72,26 @@ assert.doesNotMatch(runRoundtableSource, /promptEl\.value = /, "圆桌结果不�
 assert.match(runRoundtableSource, /roundtableRun = null;\n\s*run\.cancelled = true;/);
 assert.match(legacyApp, /roundtableResultCloseEl\?\.addEventListener\("click"/);
 assert.match(legacyApp, /e\.key === "Escape" && roundtableResultEl/);
+// 第 2 轮只发给第 1 轮答过的站点：给没答的站点再塞一条只会继续排队
+assert.match(runRoundtableSource, /const roundTwoSiteIds = usable\.map\(\(section\) => section\.siteId\)/);
+assert.match(runRoundtableSource, /dispatchPromptToSites\(roundTwoPrompt, roundTwoSiteIds/);
+assert.match(runRoundtableSource, /waitRoundtableRound\(run, roundTwoSiteIds/);
+// 只有一家回复时没有对照对象，直接跳过第 2 轮
+assert.match(runRoundtableSource, /roundTwoSiteIds\.length < 2/);
+
+/* ── 1.5 样式表必须整体可解析 ─────────────────────────────── */
+// 少一个 } 会让其后所有规则（含新加面板）静默失效，且没有任何运行时报错，
+// 只能靠解析结果守住。小括号/花括号都要配平。
+let braceDepth = 0;
+let parenDepth = 0;
+for (const ch of legacyCss) {
+  if (ch === "{") braceDepth += 1;
+  else if (ch === "}") braceDepth -= 1;
+  else if (ch === "(") parenDepth += 1;
+  else if (ch === ")") parenDepth -= 1;
+  assert.ok(braceDepth >= 0 && parenDepth >= 0, "styles.css 出现多余的闭合符号");
+}
+assert.equal(braceDepth, 0, "styles.css 大括号未配平，其后规则会全部失效");
 
 /* ── 2. i18n 两种语言都要有 ───────────────────────────────── */
 const zhBlock = legacyApp.slice(legacyApp.indexOf("  zh: {"), legacyApp.indexOf("  en: {"));
@@ -84,6 +104,7 @@ const roundtableKeys = [
   "roundtable_status_round2",
   "roundtable_status_collect2",
   "roundtable_no_responses",
+  "roundtable_too_few",
   "roundtable_cancelled",
   "roundtable_done",
   "roundtable_need_prompt",
