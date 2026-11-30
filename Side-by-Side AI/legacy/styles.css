@@ -314,6 +314,7 @@ body {
 
 .bubble-input.is-collapsed #send-status,
 .bubble-input.is-collapsed .prompt-wrap,
+.bubble-input.is-collapsed .roundtable-result,
 .bubble-input.is-collapsed .btn-send,
 .bubble-input.is-collapsed .left-actions > :not(#input-bubble-toggle) {
   display: none;
@@ -542,7 +543,7 @@ body {
   position: relative;
   width: 100%;
   min-height: 40px;
-  max-height: 200px;
+  max-height: min(200px, 28vh);
   resize: none;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -1467,4 +1468,102 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
 @keyframes roundtable-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.58; }
+}
+
+/* ── 圆桌结果面板（可关闭） ─────────────────────────────────── */
+.roundtable-result {
+  margin: 0 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, 38vh);
+}
+
+.roundtable-result.hidden {
+  display: none;
+}
+
+.roundtable-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.roundtable-result-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.roundtable-result-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.roundtable-result-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--trans), color var(--trans), border-color var(--trans);
+}
+
+.roundtable-result-btn:hover {
+  background: var(--bg);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.roundtable-result-close {
+  width: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.roundtable-result-close .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.roundtable-result-close:hover {
+  border-color: #e5484d;
+  color: #e5484d;
+}
+
+.roundtable-result-body {
+  margin: 0;
+  padding: 10px 12px 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+  max-height: calc(min(320px, 38vh) - 44px);
+}
+
+.roundtable-result.is-empty .roundtable-result-body {
+  color: var(--text-muted);
 }

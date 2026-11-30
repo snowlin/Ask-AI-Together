@@ -14,6 +14,19 @@
 
     <section id="input-bubble" class="bubble bubble-input" aria-label="输入与操作" data-i18n-aria-label="input_bubble_aria">
       <p id="send-status" class="send-status hidden" role="status" aria-live="polite"></p>
+      <div id="roundtable-result" class="roundtable-result hidden" role="region" aria-labelledby="roundtable-result-title">
+        <div class="roundtable-result-head">
+          <span id="roundtable-result-title" class="roundtable-result-title" data-i18n="roundtable_result_title">圆桌第 2 轮对照</span>
+          <div class="roundtable-result-actions">
+            <button id="roundtable-result-copy" class="roundtable-result-btn" type="button" data-i18n="roundtable_result_copy">复制</button>
+            <button id="roundtable-result-insert" class="roundtable-result-btn" type="button" data-i18n="roundtable_result_insert">放入输入框</button>
+            <button id="roundtable-result-close" class="roundtable-result-btn roundtable-result-close" type="button" aria-label="关闭" title="关闭" data-i18n-aria-label="roundtable_result_close" data-i18n-title="roundtable_result_close">
+              <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+            </button>
+          </div>
+        </div>
+        <pre id="roundtable-result-body" class="roundtable-result-body"></pre>
+      </div>
       <div class="input-row">
         <div class="left-actions" aria-label="工具栏" data-i18n-aria-label="toolbar_aria">
           <button id="input-bubble-toggle" class="btn btn-icon btn-ghost" type="button" aria-label="缩小输入框" title="缩小输入框" data-i18n-aria-label="minimize_input" data-i18n-title="minimize_input">
