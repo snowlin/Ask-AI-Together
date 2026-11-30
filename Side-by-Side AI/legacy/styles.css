@@ -1513,6 +1513,8 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
 
 .pane-standalone-launch:hover {
   background: var(--surface-2);
+}
+
 /* ── 圆桌讨论 ───────────────────────────────────────────────── */
 .btn-roundtable {
   position: relative;
