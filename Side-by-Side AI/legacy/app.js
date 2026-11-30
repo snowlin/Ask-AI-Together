@@ -116,6 +116,7 @@ const I18N = {
     roundtable_status_round2: "圆桌第 2 轮：等待彼此回应（{done}/{total}）",
     roundtable_status_collect2: "第 1 轮完成，正在把彼此的回答发给各家…",
     roundtable_no_responses: "第 1 轮没有取到任何回复，圆桌已停止。",
+    roundtable_too_few: "第 1 轮只有 {sites} 给出了回复，第 2 轮已跳过（没有第二方可以对照）。",
     roundtable_cancelled: "圆桌已停止。",
     roundtable_done: "圆桌完成，第 2 轮回答已放到结果面板。",
     roundtable_need_prompt: "请先输入问题，再开始圆桌。",
@@ -250,6 +251,7 @@ const I18N = {
     roundtable_status_round2: "Round 2: waiting for cross-replies ({done}/{total})",
     roundtable_status_collect2: "Round 1 done — sending each answer to the others…",
     roundtable_no_responses: "Round 1 returned no usable answers. Roundtable stopped.",
+    roundtable_too_few: "Only {sites} answered round 1 — round 2 skipped (nothing to compare against).",
     roundtable_cancelled: "Roundtable stopped.",
     roundtable_done: "Roundtable finished — round 2 answers are in the result panel.",
     roundtable_need_prompt: "Type a question before starting the roundtable.",
@@ -1962,24 +1964,33 @@ async function runRoundtable() {
     if (run.cancelled) return;
 
     const usable = roundOne.filter((section) => normalizeCollectedResponseText(section.text));
-    const roundTwoPrompt = usable.length ? buildRoundtablePrompt(run.original, usable) : "";
-    if (!roundTwoPrompt) {
+    if (!usable.length) {
       setSendStatus(t("roundtable_no_responses"), false);
       return;
     }
+
+    // 第 2 轮只发给第 1 轮真正答过的站点：没答的（比如 iframe 里卡在 QUEUED 的
+    // aws）再塞一条只会继续排队，还会把它拖进第 2 轮的等待里。
+    const roundTwoSiteIds = usable.map((section) => section.siteId);
+    if (roundTwoSiteIds.length < 2) {
+      showRoundtableResult(buildRoundtableComparison(run.original, usable));
+      setSendStatus(formatText(t("roundtable_too_few"), { sites: sendingSiteLabel(roundTwoSiteIds) }), false);
+      return;
+    }
+    const roundTwoPrompt = buildRoundtablePrompt(run.original, usable);
 
     const roundTwoBaseline = new Map(
       roundOne.map((section) => [section.siteId, normalizeCollectedResponseText(section.text)])
     );
 
     setSendStatus(t("roundtable_status_collect2"), true);
-    const secondRound = await dispatchPromptToSites(roundTwoPrompt, run.siteIds, [], { broadcastAll: false });
+    const secondRound = await dispatchPromptToSites(roundTwoPrompt, roundTwoSiteIds, [], { broadcastAll: false });
     if (!secondRound.ok) return;
 
     await waitActiveSendSettled(run);
     if (run.cancelled) return;
 
-    const roundTwo = await waitRoundtableRound(run, run.siteIds, "roundtable_status_round2", roundTwoBaseline);
+    const roundTwo = await waitRoundtableRound(run, roundTwoSiteIds, "roundtable_status_round2", roundTwoBaseline);
     if (run.cancelled) return;
 
     const comparison = buildRoundtableComparison(run.original, roundTwo);
