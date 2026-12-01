@@ -10,8 +10,15 @@ function collectTextFromNode(node) {
 
 let lastSubmittedPromptText = "";
 
-const ASSISTANT_MESSAGE_SELECTOR = '[data-message-author-role="assistant"], [data-role="assistant"], [data-testid*="assistant"]';
-const USER_MESSAGE_SELECTOR = '[data-message-author-role="user"], [data-role="user"], [data-testid*="user"]';
+const ASSISTANT_MESSAGE_SELECTOR = [
+  '[data-markdown-text-style="assistant-message"]',
+  ".agent-chat__bubble--ai .hyc-common-markdown",
+  ".agent-chat__conv--ai__speech_show .hyc-common-markdown",
+  '[data-message-author-role="assistant"]',
+  '[data-role="assistant"]',
+  '[data-testid*="assistant"]'
+].join(", ");
+const USER_MESSAGE_SELECTOR = '[data-message-author-role="user"], [data-role="user"], [data-testid*="user"], [data-markdown-text-style="user-message"]';
 const CLAUDE_RESPONSE_HEADING_SELECTOR = [
   "h1",
   "h2",
@@ -146,7 +153,7 @@ function cleanResponseTextForSite(text, siteId = "") {
     .map((line) => line.trim())
     .filter((line) => {
       if (!line) return true;
-      return !/^(Gemini\s*(說了|说了)|顯示思路|显示思路|Show (thinking|thoughts))$/i.test(line);
+      return !/^(Gemini\s*(說了|说了|said)\s*[:：]?|顯示思路|显示思路|Show (thinking|thoughts))$/i.test(line);
     })
     .join("\n")
     .replaceAll(/\n{3,}/g, "\n\n")
@@ -225,6 +232,22 @@ function extractClaudeLatestResponseText(inputEl) {
   return "";
 }
 
+const CONVERSATION_SCOPE_SELECTOR = 'main, [role="main"], [data-testid*="conversation"], [class*="conversation"], article';
+const UI_CHROME_LABELS = new Set([
+  "copy", "edit", "retry", "regenerate", "share", "read aloud", "good response",
+  "bad response", "more", "like", "dislike", "stop", "send", "new chat", "chatgpt", "you"
+]);
+
+function isInsideConversationScope(node) {
+  return Boolean(node?.closest?.(CONVERSATION_SCOPE_SELECTOR));
+}
+
+function isUiChromeText(text) {
+  const lines = normalizeResponseCandidateText(text).toLowerCase().split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return true;
+  return lines.every((line) => UI_CHROME_LABELS.has(line));
+}
+
 function isLikelyReplyNode(node, inputEl, siteId = "") {
   if (!node || node === inputEl || !isVisible(node)) return false;
   if (inputEl && (node === inputEl || node.contains(inputEl) || inputEl.contains(node))) return false;
@@ -238,7 +261,7 @@ function isLikelyReplyNode(node, inputEl, siteId = "") {
   }
 
   if (node.closest?.("form, [contenteditable=\"true\"]")) return false;
-  if (isLikelyUserNode(node)) return false;
+  if (isLikelyUserNode(node) || (siteId === "chatgpt" && hasUserMessageSignal(node))) return false;
   const text = candidateTextForNode(node, siteId);
   const lastPrompt = normalizeResponseCandidateText(lastSubmittedPromptText);
   if (lastPrompt && text === lastPrompt) return false;
@@ -250,6 +273,9 @@ function isLikelyReplyNode(node, inputEl, siteId = "") {
   }
   if (siteId === "claude" && isClaudeAssistantMessageNode(node) && text.length >= 1) return true;
   if ((siteId === "gemini" || siteId === "grok") && text.length >= 1) return true;
+  // 短答本身就是完整回复（"Yes"、"同意"、"不需要"），不能按长度一律丢掉；
+  // 只要落在会话主区域、并且不是页面按钮/菜单上的文案，一个字也算有效回复。
+  if (text.length >= 1 && isInsideConversationScope(node) && !isUiChromeText(text)) return true;
   if (text.length < 12) return false;
   return true;
 }
@@ -293,33 +319,84 @@ function latestReplyTextFromMatches(matches, siteId = "") {
   return candidateTextForNode(roots[roots.length - 1], siteId);
 }
 
+const FALLBACK_REPLY_SELECTORS = [
+  '[data-message-author-role="assistant"]',
+  '[data-role="assistant"]',
+  '[data-testid*="assistant"]',
+  "article",
+  ".markdown",
+  ".markdown-body",
+  ".prose",
+  '[role="article"]'
+];
+
+/**
+ * 各家改版后 class 名换一轮，写死的选择器就全落空，界面上明明有答案却抓到空。
+ * 最后一层按"语义类名"在会话主区域里捞，只在前面全空时才跑。
+ */
+const RELAXED_REPLY_SELECTORS = [
+  'main [class*="markdown"]',
+  'main [class*="message-content"]',
+  'main [class*="answer"]',
+  'main [class*="response"]',
+  'main [class*="bubble"]',
+  'main article',
+  '[role="main"] article'
+];
+
+// 采集失败时把"走到哪一步、几条候选、几条被拒"带到上层，
+// 面板上就能直接显示 (response-empty: strict:0/0) 这类可定位的线索。
+let lastExtractionDiagnostic = { path: "none", matched: 0, accepted: 0, relaxed: 0 };
+
+function readLastExtractionDiagnostic() {
+  return lastExtractionDiagnostic;
+}
+
+function recordExtraction(path, matched, accepted, relaxed = 0) {
+  lastExtractionDiagnostic = { path, matched, accepted, relaxed };
+}
+
 function extractLatestResponseText() {
   const site = currentSite() || GENERIC_SITE;
   const inputEl = findFirst(site.inputSelectors);
+  recordExtraction("none", 0, 0);
   if (site.id === "claude") {
     const claudeText = extractClaudeLatestResponseText(inputEl);
-    if (claudeText) return claudeText;
+    if (claudeText) {
+      recordExtraction("claude-heading", 1, 1);
+      return claudeText;
+    }
   }
   const selectors = RESPONSE_SELECTORS[site.id] || [];
-  const explicitMatches = queryDeepAll(selectors).filter((node) => isLikelyReplyNode(node, inputEl, site.id));
+  const explicitCandidates = queryDeepAll(site.id === "gemini" && selectors.length
+    ? [selectors.join(",")]
+    : selectors);
+  const explicitMatches = explicitCandidates.filter((node) => isLikelyReplyNode(node, inputEl, site.id)
+    && (site.id !== "gemini" || candidateTextForNode(node, site.id)));
   if (explicitMatches.length) {
+    recordExtraction("strict", explicitCandidates.length, explicitMatches.length);
+    if (site.id === "gemini") {
+      return candidateTextForNode(explicitMatches.at(-1), site.id);
+    }
     return latestReplyTextFromMatches(explicitMatches, site.id);
   }
 
-  const fallbackSelectors = [
-    '[data-message-author-role="assistant"]',
-    '[data-role="assistant"]',
-    '[data-testid*="assistant"]',
-    "article",
-    ".markdown",
-    ".markdown-body",
-    ".prose",
-    '[role="article"]'
-  ];
-  const nodes = queryDeepAll(fallbackSelectors).filter((node) => isLikelyReplyNode(node, inputEl, site.id));
-  if (!nodes.length) return "";
+  const fallbackCandidates = queryDeepAll(FALLBACK_REPLY_SELECTORS);
+  const fallbackMatches = fallbackCandidates.filter((node) => isLikelyReplyNode(node, inputEl, site.id));
+  if (fallbackMatches.length) {
+    recordExtraction("fallback", fallbackCandidates.length, fallbackMatches.length);
+    return latestReplyTextFromMatches(fallbackMatches, site.id);
+  }
 
-  return latestReplyTextFromMatches(nodes, site.id);
+  const relaxedCandidates = queryDeepAll(RELAXED_REPLY_SELECTORS);
+  const relaxedMatches = relaxedCandidates.filter((node) => isLikelyReplyNode(node, inputEl, site.id));
+  if (relaxedMatches.length) {
+    recordExtraction("relaxed", explicitCandidates.length, 0, relaxedMatches.length);
+    return latestReplyTextFromMatches(relaxedMatches, site.id);
+  }
+
+  recordExtraction("none", Math.max(explicitCandidates.length, fallbackCandidates.length), 0, relaxedCandidates.length);
+  return "";
 }
 
 function collectReplyNodes(site, inputEl) {
@@ -342,16 +419,6 @@ function collectReplyNodes(site, inputEl) {
   const explicitMatches = queryDeepAll(selectors).filter((node) => isLikelyReplyNode(node, inputEl, site.id));
   if (explicitMatches.length) return preferAssistantMarkedMatches(explicitMatches, site.id);
 
-  const fallbackSelectors = [
-    '[data-message-author-role="assistant"]',
-    '[data-role="assistant"]',
-    '[data-testid*="assistant"]',
-    "article",
-    ".markdown",
-    ".markdown-body",
-    ".prose",
-    '[role="article"]'
-  ];
-  const fallbackMatches = queryDeepAll(fallbackSelectors).filter((node) => isLikelyReplyNode(node, inputEl, site.id));
+  const fallbackMatches = queryDeepAll(FALLBACK_REPLY_SELECTORS).filter((node) => isLikelyReplyNode(node, inputEl, site.id));
   return preferAssistantMarkedMatches(fallbackMatches, site.id);
 }

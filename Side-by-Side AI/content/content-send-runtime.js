@@ -52,6 +52,8 @@ function siteBusySignal(site) {
   }
 }
 
+let latestContentSend = null;
+
 function captureSendSnapshot(site, inputEl) {
   const replyNodes = collectReplyNodes(site, inputEl);
   return {
@@ -92,7 +94,7 @@ function waitForSendAcknowledgement(site, inputEl, message, baseline, timeoutMs 
     };
 
     const inspect = () => {
-      const currentInput = findFirst(site.inputSelectors) || inputEl;
+      const currentInput = queryDeepFirstUsableInput(site.inputSelectors) || inputEl;
       const snapshot = captureSendSnapshot(site, currentInput);
       if (hasPageAcknowledgedSend(baseline, snapshot, message)) {
         finish(true);
@@ -144,11 +146,11 @@ async function sendPrompt(packet) {
     });
   }
 
-  let inputEl = findFirst(site.inputSelectors);
+  let inputEl = queryDeepFirstUsableInput(site.inputSelectors);
   if (!inputEl) {
     // iframe 里站点常常还没 hydration 完（ChatGPT 冷启动尤其慢），
     // 广播往往在页面刚加载时就发出，这里必须给足等待时间。
-    inputEl = await waitFor(() => findFirst(site.inputSelectors), { timeout: 9000, interval: 200 });
+    inputEl = await waitFor(() => queryDeepFirstUsableInput(site.inputSelectors), { timeout: 9000, interval: 200 });
   }
   if (!inputEl) {
     if (typeof oaDebug === "function") {
@@ -172,8 +174,27 @@ async function sendPrompt(packet) {
     });
   }
 
-  postSendProgress(requestId, providerId, "injecting");
+  // 只剩隐藏的编辑器时不要硬注入：文本会进到一个看不见的 composer，
+  // 发送按钮点的是另一个，最后表现为"已提交但页面毫无反应"。
+  if (!isVisible(inputEl)) {
+    if (typeof oaDebug === "function") {
+      oaDebug({
+        stage: "input-hidden",
+        site: providerId,
+        tag: inputEl.tagName,
+        editables: document.querySelectorAll('[contenteditable="true"]').length
+      });
+    }
+    postSendProgress(requestId, providerId, "failed", { reason: "input-hidden" });
+    return makeContentRuntimeOutcome("input-injection-failed", {
+      action: "sendPrompt",
+      requestId,
+      providerId,
+      reason: "input-hidden"
+    });
+  }
 
+  postSendProgress(requestId, providerId, "injecting");
   const hasText = message.length > 0;
   if (hasText) {
     let injected = await setInputValue(inputEl, message, site.id);
@@ -208,6 +229,8 @@ async function sendPrompt(packet) {
     });
   }
 
+  const send = { requestId, baseline: beforeSnapshot, submitted: false };
+  latestContentSend = send;
   const submit = await submitSend(site, inputEl, { buttonTimeout: 3000 });
   if (!submit.submitted) {
     postSendProgress(requestId, providerId, "failed", { reason: submit.reason || "submit-failed" });
@@ -222,6 +245,7 @@ async function sendPrompt(packet) {
   if (typeof rememberSubmittedPromptText === "function") {
     rememberSubmittedPromptText(message);
   }
+  send.submitted = true;
   postSendProgress(requestId, providerId, "submitted", { via: submit.via });
   const acknowledged = await waitForSendAcknowledgement(site, inputEl, message, beforeSnapshot, 5000);
   postSendProgress(requestId, providerId, acknowledged ? "acknowledged" : "submitted-unacknowledged", {

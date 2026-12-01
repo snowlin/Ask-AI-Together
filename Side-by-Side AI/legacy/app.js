@@ -63,6 +63,8 @@ const learnedIframeOriginBySiteId = new Map();
 let activeSendRequest = null;
 const HISTORY_URL_PATCH_WINDOW_MS = 25000;
 const paneCacheBySite = new Map();
+const latestSendBySite = new Map();
+let lastManualBroadcast = null;
 const SEND_PROGRESS_TIMEOUT_MS = 15000;
 
 const panesEl = document.getElementById("panes");
@@ -93,6 +95,7 @@ const usageShortcutExitKeyEl = document.getElementById("usage-shortcut-exit-key"
 const combineLatestBtnEl = document.getElementById("combine-latest");
 const roundtableBtnEl = document.getElementById("roundtable");
 const roundtableResultEl = document.getElementById("roundtable-result");
+const roundtableResultTitleEl = document.getElementById("roundtable-result-title");
 const roundtableResultBodyEl = document.getElementById("roundtable-result-body");
 const roundtableResultCopyEl = document.getElementById("roundtable-result-copy");
 const roundtableResultInsertEl = document.getElementById("roundtable-result-insert");
@@ -120,9 +123,9 @@ const I18N = {
     roundtable_no_responses: "第 1 轮没有取到任何回复，圆桌已停止。",
     roundtable_too_few: "第 1 轮只有 {sites} 给出了回复，第 2 轮已跳过（没有第二方可以对照）。",
     roundtable_cancelled: "圆桌已停止。",
-    roundtable_done: "圆桌完成，第 2 轮回答已放到结果面板。",
+    roundtable_done: "圆桌第 2 轮收到 {done}/{total} 家互评，结果已放到面板。",
     roundtable_need_prompt: "请先输入问题，再开始圆桌。",
-    roundtable_need_sites: "圆桌至少需要一个分屏站点参与。",
+    roundtable_need_sites: "圆桌至少需要两个分屏站点参与。",
     roundtable_round2_lead: "我同时把同一个问题发给了多个 AI，原问题是：",
     roundtable_round2_answers: "以下是其他 AI 的回答，供你对照：",
     roundtable_round2_ask: "请只针对分歧作答：\n1. 列出你不认同对方观点的关键点，并说明理由；\n2. 如果对方的论证说服了你，明确写出你修正后的结论；\n3. 最后给出你的最终结论（不要复述双方已经一致的部分）。",
@@ -145,6 +148,7 @@ const I18N = {
     sending_message: "正在发送到 {sites}（{done}/{total}）。",
     sending_waiting_page: "{sites} 已提交，等待页面出现变化（{done}/{total}）。",
     sending_timeout: "{sites} 仍未回传页面变化，已恢复操作。",
+    sending_failed_reason: "{sites} 发送失败（{reason}）。",
     close: "关闭",
     settings_categories: "设置类别",
     sites_tab: "站点",
@@ -215,15 +219,21 @@ const I18N = {
     image_placeholder_history: "[附件]",
     new_chat_history: "[新会话]",
     open_chat_tab: "新标签打开",
+    reload_pane: "重新加载面板",
     focus_pane: "放大此站点",
     unfocus_pane: "退出放大",
     standalone_enter: "改为独立窗口打开",
     standalone_focus: "聚焦独立窗口",
     standalone_back: "放回分屏",
     standalone_launch: "打开窗口",
+    standalone_aws_quick_login: "AWS Quick 需要在独立浏览器窗口中登录和使用。",
     standalone_body_title: "此站点在独立窗口中运行",
-    standalone_body_desc: "点击工具栏图标可放回分屏。独立窗口的站点不参与广播，也不会出现在 @ 定向的发送目标里。",
+    standalone_body_desc: "点击下方「放回分屏」或工具栏图标即可恢复。独立窗口的站点不参与广播、合并最新和圆桌采集，也不会出现在 @ 定向的目标里。",
     standalone_skipped: "{sites} 已设为独立窗口，本次广播已跳过，请在窗口内手动发送。",
+    no_live_pane: "当前没有已打开的分屏面板，请先打开至少一个站点。",
+    no_live_pane_skipped: "{sites} 当前没有打开的面板，本次已跳过。",
+    combine_done_summary: "已合并 {merged}/{total} 个面板的回复。",
+    combine_result_title: "合并最新回复",
     panes_per_row: "每排站点数",
     panes_per_row_all: "全部并排",
     panes_per_row_1: "1 个",
@@ -262,9 +272,9 @@ const I18N = {
     roundtable_no_responses: "Round 1 returned no usable answers. Roundtable stopped.",
     roundtable_too_few: "Only {sites} answered round 1 — round 2 skipped (nothing to compare against).",
     roundtable_cancelled: "Roundtable stopped.",
-    roundtable_done: "Roundtable finished — round 2 answers are in the result panel.",
+    roundtable_done: "Round 2 received {done}/{total} peer reviews. See the result panel.",
     roundtable_need_prompt: "Type a question before starting the roundtable.",
-    roundtable_need_sites: "A roundtable needs at least one pane site.",
+    roundtable_need_sites: "A roundtable needs at least two pane sites.",
     roundtable_round2_lead: "I sent the same question to several AIs at once. The question was:",
     roundtable_round2_answers: "Here are the other AIs' answers for comparison:",
     roundtable_round2_ask: "Answer only where you disagree:\n1. List the points you do not accept and why;\n2. If their reasoning changed your mind, state your corrected conclusion explicitly;\n3. End with your final conclusion (do not repeat what both sides already agree on).",
@@ -287,6 +297,7 @@ const I18N = {
     sending_message: "Sending to {sites} ({done}/{total}).",
     sending_waiting_page: "{sites} submitted. Waiting for page updates ({done}/{total}).",
     sending_timeout: "{sites} did not report page updates yet. Controls are available again.",
+    sending_failed_reason: "{sites} failed to send ({reason}).",
     close: "Close",
     settings_categories: "Settings categories",
     sites_tab: "Sites",
@@ -357,15 +368,21 @@ const I18N = {
     image_placeholder_history: "[Attachment]",
     new_chat_history: "[New chat]",
     open_chat_tab: "Open in new tab",
+    reload_pane: "Reload pane",
     focus_pane: "Expand this site",
     unfocus_pane: "Exit expanded view",
     standalone_enter: "Open in its own window",
     standalone_focus: "Focus the window",
     standalone_back: "Return to split view",
     standalone_launch: "Open window",
+    standalone_aws_quick_login: "Sign in and use AWS Quick in a separate browser window.",
     standalone_body_title: "This site runs in its own window",
-    standalone_body_desc: "Use the toolbar icon to bring it back into the split view. Sites in their own window are skipped by broadcast and by @ targeting.",
+    standalone_body_desc: "Use the button below or the toolbar icon to bring it back into the split view. Sites in their own window are skipped by broadcast, combine-latest and roundtable, and by @ targeting.",
     standalone_skipped: "{sites} open in their own window and were skipped by this broadcast. Send them from the window.",
+    no_live_pane: "No split-view pane is open right now. Open at least one site first.",
+    no_live_pane_skipped: "{sites} have no open pane right now and were skipped.",
+    combine_done_summary: "Merged {merged}/{total} pane replies.",
+    combine_result_title: "Combined latest replies",
     panes_per_row: "Panes per row",
     panes_per_row_all: "All in one row",
     panes_per_row_1: "1",
@@ -575,15 +592,26 @@ function finishSendingFeedback(requestId, timedOut = false) {
   if (!activeSendRequest || activeSendRequest.requestId !== requestId) return;
   window.clearTimeout(activeSendRequest.timeoutId);
   const { siteIds } = activeSendRequest;
+  const failures = Array.from(activeSendRequest.failureReasons || []).map(([siteId, reason]) => ({
+    siteId,
+    reason
+  }));
   siteIds.forEach((siteId) => setPaneSendState(siteId, ""));
   activeSendRequest = null;
   sendBtnEl?.classList.remove("is-sending");
   if (sendBtnEl) sendBtnEl.disabled = false;
   if (timedOut) {
-    setSendStatus(formatText(t("sending_timeout"), { sites: sendingSiteLabel(siteIds) }), false);
+    // 失败要说清原因：是找不到输入框、还是输入框被隐藏、还是按钮点不动。
+    if (failures.length) {
+      const sites = sendingSiteLabel(failures.map((item) => item.siteId));
+      const reason = failures.map((item) => item.reason).filter(Boolean).join(", ");
+      setSendStatus(formatText(t("sending_failed_reason"), { sites, reason }), false);
+    } else {
+      setSendStatus(formatText(t("sending_timeout"), { sites: sendingSiteLabel(siteIds) }), false);
+    }
     window.setTimeout(() => {
       if (!activeSendRequest) setSendStatus("", false);
-    }, 2200);
+    }, 3200);
     return;
   }
   setSendStatus("", false);
@@ -598,6 +626,7 @@ function startSendingFeedback(siteIds, requestId) {
     requestId,
     siteIds: [...siteIds],
     siteStates: new Map(siteIds.map((siteId) => [siteId, "sending"])),
+    failureReasons: new Map(),
     timeoutId: window.setTimeout(() => {
       finishSendingFeedback(requestId, true);
     }, SEND_PROGRESS_TIMEOUT_MS)
@@ -613,6 +642,9 @@ function updateSendingFeedbackProgress(payload = {}) {
   if (!requestId || requestId !== activeSendRequest.requestId || !activeSendRequest.siteStates.has(siteId)) return;
 
   activeSendRequest.siteStates.set(siteId, phase);
+  if (phase === "failed") {
+    activeSendRequest.failureReasons?.set(siteId, String(payload.reason || ""));
+  }
   if (phase === "injecting" || phase === "sending") {
     setPaneSendState(siteId, "sending");
   } else if (phase === "submitted") {
@@ -866,6 +898,12 @@ function getFavicon(url) {
 }
 
 function renderPanes() {
+  // 内置站点的独立窗口标记没有任何意义，遇到就丢掉并回写，避免下次启动又冒出来。
+  const purgedStandalone = standaloneSiteIds.filter((siteId) => siteId.startsWith("custom-"));
+  if (purgedStandalone.length !== standaloneSiteIds.length) {
+    standaloneSiteIds = purgedStandalone;
+    saveStandaloneSites();
+  }
   const selectedSet = new Set(selectedSiteIds);
   const sites = orderedSites().filter((site) => selectedSet.has(site.id));
 
@@ -894,7 +932,16 @@ function renderPanes() {
   const existingPanes = Array.from(panesEl.querySelectorAll(".pane"));
   existingPanes.forEach((pane) => {
     const siteId = pane.dataset.siteId;
-    if (siteId) paneCacheBySite.set(siteId, pane);
+    if (!siteId) return;
+    // 缓存里必须只留下"形态正确"的面板：占位卡片 ↔ iframe 的切换是靠重渲染完成的，
+    // 如果这里无脑把旧卡片塞回缓存，点"放回分屏"就永远复用到那张卡片，看起来毫无反应。
+    const paneIsStandalone = pane.classList.contains("is-standalone");
+    if (paneIsStandalone !== isStandaloneSite(siteId)) {
+      pane.remove();
+      paneCacheBySite.delete(siteId);
+      return;
+    }
+    paneCacheBySite.set(siteId, pane);
   });
 
   // Keep panes attached to the live DOM tree to avoid iframe refreshes.
@@ -979,16 +1026,22 @@ function createPane(site) {
   const pane = document.createElement("div");
   pane.className = "pane is-loading";
   pane.dataset.siteId = site.id;
+  const canGoStandalone = site.id.startsWith("custom-");
   pane.innerHTML = `
     <div class="pane-toolbar">
-      <button type="button" class="pane-standalone-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("standalone_enter"))}" title="${escapeHtml(t("standalone_enter"))}">
+      ${canGoStandalone ? `<button type="button" class="pane-standalone-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("standalone_enter"))}" title="${escapeHtml(t("standalone_enter"))}">
         <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.1" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="5" width="12" height="14" rx="2"/><path d="M15 9h4a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-4"/>
         </svg>
-      </button>
+      </button>` : ""}
       <button type="button" class="pane-open-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("open_chat_tab"))}" title="${escapeHtml(t("open_chat_tab"))}">
         <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.1" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M20 13v7H4V4h7"/>
+        </svg>
+      </button>
+      <button type="button" class="pane-reload-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("reload_pane"))}" title="${escapeHtml(t("reload_pane"))}">
+        <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
         </svg>
       </button>
       <button type="button" class="pane-focus-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("focus_pane"))}" title="${escapeHtml(t("focus_pane"))}">
@@ -1023,6 +1076,7 @@ function createPane(site) {
 }
 
 function createStandalonePane(site) {
+  const requiresWindow = requiresStandaloneWindow(site);
   const pane = document.createElement("div");
   pane.className = "pane is-standalone";
   pane.dataset.siteId = site.id;
@@ -1033,16 +1087,19 @@ function createStandalonePane(site) {
           <path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M20 13v7H4V4h7"/>
         </svg>
       </button>
-      <button type="button" class="pane-standalone-back-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("standalone_back"))}" title="${escapeHtml(t("standalone_back"))}">
+      ${requiresWindow ? "" : `<button type="button" class="pane-standalone-back-btn" data-site-id="${escapeHtml(site.id)}" aria-label="${escapeHtml(t("standalone_back"))}" title="${escapeHtml(t("standalone_back"))}">
         <svg class="icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.1" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>
         </svg>
-      </button>
+      </button>`}
     </div>
     <div class="pane-standalone-body">
       <div class="pane-standalone-title">${escapeHtml(site.name)}</div>
-      <div class="pane-standalone-desc">${escapeHtml(t("standalone_body_title"))}<br />${escapeHtml(t("standalone_body_desc"))}</div>
+      <div class="pane-standalone-desc">${requiresWindow
+        ? escapeHtml(t("standalone_aws_quick_login"))
+        : `${escapeHtml(t("standalone_body_title"))}<br />${escapeHtml(t("standalone_body_desc"))}`}</div>
       <button type="button" class="pane-standalone-launch" data-site-id="${escapeHtml(site.id)}">${escapeHtml(t("standalone_launch"))}</button>
+      ${requiresWindow ? "" : `<button type="button" class="pane-standalone-back-body" data-site-id="${escapeHtml(site.id)}">${escapeHtml(t("standalone_back"))}</button>`}
     </div>
   `;
   return pane;
@@ -1169,23 +1226,49 @@ async function saveCustomSites() {
 async function loadStandaloneSites() {
   const data = await chrome.storage.local.get([STORAGE_KEYS.standaloneSites]);
   const raw = data[STORAGE_KEYS.standaloneSites];
-  standaloneSiteIds = Array.isArray(raw) ? raw.map(String) : [];
+  const stored = Array.isArray(raw) ? raw.map(String) : [];
+  // 内置站点的选择器本来就是照着 iframe 写的，把它们设成独立窗口只会让分屏里
+  // 出现一张没用占位卡片，页面上再也看不到内容。这里清掉这类遗留设置。
+  standaloneSiteIds = stored.filter((siteId) => siteId.startsWith("custom-"));
+  if (standaloneSiteIds.length !== stored.length) saveStandaloneSites();
 }
 
 function saveStandaloneSites() {
   chrome.storage.local.set({ [STORAGE_KEYS.standaloneSites]: standaloneSiteIds });
 }
 
+function requiresStandaloneWindow(site) {
+  if (!site?.id.startsWith("custom-")) return false;
+  try {
+    const host = new URL(site.url).hostname.replace(/\.$/, "");
+    return host === "quick.aws.com" || host.endsWith(".quick.aws.com");
+  } catch (_error) {
+    return false;
+  }
+}
+
 function isStandaloneSite(siteId) {
-  return standaloneSiteIds.includes(String(siteId || ""));
+  const id = String(siteId || "");
+  if (!id.startsWith("custom-")) return false;
+  return standaloneSiteIds.includes(id) || requiresStandaloneWindow(getSiteById(id));
 }
 
 /** 切换后要丢掉缓存的 pane，否则会复用旧的 iframe / 占位卡片。 */
 function setSiteStandalone(siteId, enabled) {
   const id = String(siteId || "");
-  if (!id) return;
-  const has = isStandaloneSite(id);
-  if (enabled === has) return;
+  if (!id || requiresStandaloneWindow(getSiteById(id))) return;
+  // 内置站点不支持独立窗口（选择器只在 iframe 里成立）。但"放回分屏"这条路
+  // 必须永远可走：历史遗留的标记即使不被承认，也要能把它清掉并重新渲染。
+  if (enabled && !id.startsWith("custom-")) return;
+  const has = standaloneSiteIds.includes(id);
+  if (enabled === has) {
+    if (enabled) return;
+    // 标记已经不在列表里，但界面上可能还停留在独立窗口的卡片上（旧版本遗留），
+    // 这时也要重渲染一次，否则用户点"放回分屏"毫无反应。
+    paneCacheBySite.delete(id);
+    renderPanes();
+    return;
+  }
   standaloneSiteIds = enabled ? [...standaloneSiteIds, id] : standaloneSiteIds.filter((item) => item !== id);
   saveStandaloneSites();
   paneCacheBySite.delete(id);
@@ -1205,7 +1288,8 @@ function sameSiteHost(a, b) {
 
 /** 找到该站点已打开的窗口就聚焦，否则新建一个。 */
 async function openSiteWindow(site) {
-  const url = isHttpUrl(siteUrlState[site.id]) ? siteUrlState[site.id] : site.url;
+  const savedUrl = siteUrlState[site.id];
+  const url = !requiresStandaloneWindow(site) && isHttpUrl(savedUrl) ? savedUrl : site.url;
   if (!isHttpUrl(url)) return;
   try {
     const tabs = await chrome.tabs.query({});
@@ -1429,6 +1513,7 @@ async function applyHistoryItem(item) {
       const url = urls[siteId];
       if (!isHttpUrl(url)) return;
       if (frame.src !== url) {
+        latestSendBySite.delete(siteId);
         frame.closest(".pane")?.classList.add("is-loading");
         frame.src = url;
       }
@@ -1607,7 +1692,9 @@ function postRuntimeMessageToFrame(frame, type, message, payload = {}) {
   const targetOrigin = targetOriginForFrame(frame);
   if (!targetOrigin || !frame?.contentWindow) return false;
   const siteId = String(frame.dataset.siteId || "");
+  if (type === "NEW_CHAT") latestSendBySite.delete(siteId);
   if (type === "CHAT_MESSAGE") {
+    latestSendBySite.set(siteId, { frame, requestId: payload.requestId });
     // 主输入框此刻有焦点，iframe 内部没有焦点时部分编辑器会忽略注入，
     // 发送前把焦点交给目标 pane；发送完成后主输入框会自行回焦。
     try {
@@ -1674,12 +1761,41 @@ function sendToFrames(type, message, payload = {}) {
   });
 }
 
-function sendToTargetFrames(type, message, targetSiteIds, payload = {}) {
+/** 真正渲染在分屏里的面板。独立窗口站点没有 iframe，天然被排除。 */
+function livePaneSiteIds() {
+  const ids = [];
+  Array.from(document.querySelectorAll("iframe")).forEach((frame) => {
+    const siteId = String(frame.dataset?.siteId || "");
+    if (siteId && !ids.includes(siteId) && getSiteById(siteId)) ids.push(siteId);
+  });
+  return ids;
+}
+
+/**
+ * 采集/发送的目标必须是「真的存在面板」的站点。
+ * 勾选集是持久化的，用户关掉面板后它还留着，照勾选集去采集只会拿到超时，
+ * 结果里就多出一条"某站点未获取到回复"的假故障。
+ */
+function filterToLivePanes(siteIds) {
+  const live = new Set(livePaneSiteIds());
+  return (Array.isArray(siteIds) ? siteIds : []).filter((siteId) => live.has(siteId));
+}
+
+function splitOfflinePanes(siteIds) {
+  const requested = Array.isArray(siteIds) ? siteIds : [];
+  const targets = filterToLivePanes(requested);
+  const skipped = requested.filter((siteId) => !targets.includes(siteId));
+  return { targets, skipped };
+}
+
+function sendToTargetFrames(type, message, targetSiteIds, payload = {}, matchLatestSend = false) {
   const targetSet = new Set(targetSiteIds);
   const frames = Array.from(document.querySelectorAll("iframe"));
   frames.forEach((frame) => {
     if (!targetSet.has(frame.dataset.siteId)) return;
-    postRuntimeMessageToFrame(frame, type, message, payload);
+    const send = matchLatestSend && latestSendBySite.get(frame.dataset.siteId);
+    const sendRequestId = send?.frame === frame ? send.requestId : "";
+    postRuntimeMessageToFrame(frame, type, message, sendRequestId ? { ...payload, sendRequestId } : payload);
   });
 }
 
@@ -1737,7 +1853,8 @@ async function collectLatestResponses(siteIds, options = {}) {
       resolve
     });
 
-    sendToTargetFrames("COLLECT_LAST_RESPONSE", "", targetSiteIds, { requestId });
+    const payload = options.sendRequestId ? { requestId, sendRequestId: options.sendRequestId } : { requestId };
+    sendToTargetFrames("COLLECT_LAST_RESPONSE", "", targetSiteIds, payload, options.matchLatestSend);
   });
 }
 
@@ -1762,7 +1879,11 @@ function createLegacyRuntimeTransport() {
       const context = legacyRuntimeSendContext || {};
       const requestId = String(context.requestId || `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
       const payload = { requestId };
-      if (context.broadcastAll) {
+      if (context.peerPrompts) {
+        targetSiteIds.forEach((siteId) => {
+          sendToTargetFrames("CHAT_MESSAGE", context.peerPrompts.get(siteId), [siteId], payload);
+        });
+      } else if (context.broadcastAll) {
         sendToFrames("CHAT_MESSAGE", String(message || ""), payload);
       } else {
         sendToTargetFrames("CHAT_MESSAGE", String(message || ""), targetSiteIds, payload);
@@ -1773,8 +1894,8 @@ function createLegacyRuntimeTransport() {
         siteIds: targetSiteIds
       });
     },
-    collectLatest(siteIds) {
-      return collectLatestResponses(siteIds);
+    collectLatest(siteIds, options) {
+      return collectLatestResponses(siteIds, options);
     },
     newChat(siteIds) {
       const targetSiteIds = Array.isArray(siteIds) ? siteIds.filter((siteId) => getSiteById(siteId)) : [];
@@ -1802,8 +1923,23 @@ const legacyRuntimeTransport = createLegacyRuntimeTransport();
 window.__ASK_AI_TOGETHER_RUNTIME__?.registerTransport?.("legacy", legacyRuntimeTransport);
 
 async function combineLatestResponsesIntoPrompt() {
-  const targetSiteIds = mentionSiteIds.length ? [...mentionSiteIds] : [...selectedSiteIds];
-  if (!targetSiteIds.length) return;
+  const requestedSiteIds = [...new Set(mentionSiteIds.length ? mentionSiteIds : selectedSiteIds)];
+  if (!requestedSiteIds.length) return;
+  const { targets: targetSiteIds, skipped } = splitOfflinePanes(requestedSiteIds);
+  if (!targetSiteIds.length) {
+    setSendStatus(t("no_live_pane"), false);
+    return;
+  }
+  if (skipped.length) {
+    // 独立窗口和"面板没开"是两种不同的跳过原因，提示要对得上，否则用户会以为站点坏了。
+    const skippedStandalone = skipped.filter((siteId) => isStandaloneSite(siteId));
+    const skippedClosed = skipped.filter((siteId) => !isStandaloneSite(siteId));
+    if (skippedStandalone.length) {
+      setSendStatus(formatText(t("standalone_skipped"), { sites: sendingSiteLabel(skippedStandalone) }), false);
+    } else if (skippedClosed.length) {
+      setSendStatus(formatText(t("no_live_pane_skipped"), { sites: sendingSiteLabel(skippedClosed) }), false);
+    }
+  }
 
   if (combineLatestBtnEl) {
     combineLatestBtnEl.disabled = true;
@@ -1812,13 +1948,14 @@ async function combineLatestResponsesIntoPrompt() {
   }
 
   try {
-    const sections = await legacyRuntimeTransport.collectLatest(targetSiteIds);
-    promptEl.value = buildCombinedLatestPrompt(sections, promptEl.value);
-    promptEl.focus();
-    const cursor = promptEl.value.length;
-    promptEl.setSelectionRange(cursor, cursor);
-    autoResizePrompt();
-    refreshMentionDropdown();
+    // 用户手动触发，不是轮询，可以给 iframe 更宽的回包时间。
+    const sections = await legacyRuntimeTransport.collectLatest(targetSiteIds, { timeoutMs: COMBINE_LATEST_TIMEOUT_MS, matchLatestSend: true });
+    const merged = sections.filter((section) => normalizeCollectedResponseText(section.text)).length;
+    showRoundtableResult(buildCombinedLatestPrompt(sections, ""), {
+      titleKey: "combine_result_title",
+      insertMode: "prefix"
+    });
+    setSendStatus(formatText(t("combine_done_summary"), { merged, total: targetSiteIds.length }), false);
   } finally {
     if (combineLatestBtnEl) {
       combineLatestBtnEl.disabled = false;
@@ -1832,16 +1969,15 @@ async function combineLatestResponsesIntoPrompt() {
  * 第 1 轮：广播原问题，等各家写完；
  * 第 2 轮：把彼此的回答拼进 prompt 再发一轮，只让它针对分歧重答；
  * 收尾：把第 2 轮回答整理成并列对照放进输入框（不自动发送）。
- * 完成判定不依赖站点是否暴露 stop 按钮，而是「文本相对发送前的基线变了，
- * 且连续两次轮询不再变化」；一直不回复的站点超时后放行，避免整轮卡死。
+ * 按每轮发送请求采集；连续两次轮询不变后进入下一轮，未回复的站点按超时处理。
  */
 const ROUNDTABLE_POLL_MS = 1200;
 const ROUNDTABLE_FIRST_POLL_MS = 3500;
 const ROUNDTABLE_STABLE_POLLS = 2;
-const ROUNDTABLE_EMPTY_GIVEUP_MS = 30000;
-const ROUNDTABLE_STALE_GIVEUP_MS = 60000;
-const ROUNDTABLE_ROUND_TIMEOUT_MS = 150000;
+const ROUNDTABLE_ROUND_TIMEOUT_MS = 300000;
 const ROUNDTABLE_COLLECT_TIMEOUT_MS = 1000;
+// 用户手动点"合并最新"不是轮询：iframe 回包慢一点也必须等，否则会把已有回复判成空。
+const COMBINE_LATEST_TIMEOUT_MS = 6000;
 
 let roundtableRun = null;
 
@@ -1879,12 +2015,7 @@ async function waitActiveSendSettled(run) {
   }
 }
 
-async function collectRoundtableBaseline(siteIds) {
-  const sections = await collectLatestResponses(siteIds, { timeoutMs: 1500 });
-  return new Map(sections.map((section) => [section.siteId, normalizeCollectedResponseText(section.text)]));
-}
-
-async function waitRoundtableRound(run, siteIds, statusKey, baselineBySite) {
+async function waitRoundtableRound(run, siteIds, statusKey, sendRequestId) {
   const startedAt = Date.now();
   const states = new Map();
   const sites = sendingSiteLabel(siteIds);
@@ -1904,32 +2035,16 @@ async function waitRoundtableRound(run, siteIds, statusKey, baselineBySite) {
     await roundtableWait(elapsed < ROUNDTABLE_FIRST_POLL_MS ? ROUNDTABLE_FIRST_POLL_MS - elapsed : ROUNDTABLE_POLL_MS, run);
     if (run.cancelled) break;
 
-    const sections = await collectLatestResponses(siteIds, { timeoutMs: ROUNDTABLE_COLLECT_TIMEOUT_MS });
+    const sections = await collectLatestResponses(siteIds, { timeoutMs: ROUNDTABLE_COLLECT_TIMEOUT_MS, sendRequestId });
     if (run.cancelled) break;
-    const textBySite = new Map(sections.map((section) => [section.siteId, normalizeCollectedResponseText(section.text)]));
+    const textBySite = new Map(sections.map((section) => [section.siteId, roundtableReplyText(section)]));
 
     ready = 0;
     siteIds.forEach((siteId) => {
       const text = textBySite.get(siteId) || "";
-      const prev = states.get(siteId) || { text: "", stable: 0, emptySince: Date.now() };
-      const baseline = String(baselineBySite?.get(siteId) || "");
-
-      if (!text) {
-        const emptySince = prev.emptySince || Date.now();
-        states.set(siteId, { text: "", stable: 0, emptySince });
-        if (Date.now() - emptySince >= ROUNDTABLE_EMPTY_GIVEUP_MS) ready += 1;
-        return;
-      }
-
-      // 还是发送前那条旧答案：既不算就绪，也不累积稳定计数。
-      if (baseline && text === baseline) {
-        states.set(siteId, { text, stable: 0, emptySince: 0 });
-        if (Date.now() - startedAt >= ROUNDTABLE_STALE_GIVEUP_MS) ready += 1;
-        return;
-      }
-
-      const stable = prev.text && prev.text === text ? prev.stable + 1 : 0;
-      states.set(siteId, { text, stable, emptySince: 0 });
+      const prev = states.get(siteId);
+      const stable = text && prev?.text === text ? prev.stable + 1 : 0;
+      states.set(siteId, { text, stable });
       if (stable >= ROUNDTABLE_STABLE_POLLS) ready += 1;
     });
 
@@ -1937,7 +2052,14 @@ async function waitRoundtableRound(run, siteIds, statusKey, baselineBySite) {
     if (ready >= siteIds.length) break;
   }
 
-  return collectLatestResponses(siteIds, { timeoutMs: 2500 });
+  const sections = await collectLatestResponses(siteIds, { timeoutMs: 2500, sendRequestId });
+  return sections.map((section) => ({ ...section, text: roundtableReplyText(section) }));
+}
+
+function roundtableReplyText(section) {
+  return String(section.reason || "").startsWith("still-generating")
+    ? ""
+    : normalizeCollectedResponseText(section.text);
 }
 
 function buildRoundtablePrompt(original, sections) {
@@ -1964,9 +2086,34 @@ function buildRoundtableComparison(original, sections) {
     prompt: flatOriginal.length > 120 ? `${flatOriginal.slice(0, 120)}…` : flatOriginal
   });
   const body = sections
-    .map(({ siteName, text }) => `[${siteName}]\n${normalizeCollectedResponseText(text) || t("combine_latest_unavailable")}`)
+    .map(({ siteName, text, status, reason }) => {
+      const clean = normalizeCollectedResponseText(text);
+      if (clean) return `[${siteName}]\n${clean}`;
+      // 只说"未获取到回复"分不清是没答、还在生成、还是采集超时，把状态带出来。
+      const diagnostic = [status, reason].filter(Boolean).join(": ");
+      const unavailable = t("combine_latest_unavailable");
+      return `[${siteName}]\n${diagnostic ? `${unavailable} (${diagnostic})` : unavailable}`;
+    })
     .join("\n\n---------\n\n");
   return `${header}\n\n${body}`.trim();
+}
+
+/**
+ * 轮次判定结束到面板渲染之间补采一次：iframe 里刚吐出来的答案经常晚于判定窗口，
+ * 不补采就会把屏幕上已经显示出来的回复渲染成「未获取到回复」。
+ */
+async function recollectEmptySections(sections, run, sendRequestId) {
+  const empties = sections.filter((section) => !normalizeCollectedResponseText(section.text));
+  if (!empties.length || run?.cancelled) return sections;
+  await roundtableWait(1500, run);
+  if (run?.cancelled) return sections;
+  const late = await collectLatestResponses(empties.map((section) => section.siteId), { timeoutMs: 6000, sendRequestId });
+  const lateBySite = new Map(late.map((section) => [section.siteId, section]));
+  return sections.map((section) => {
+    if (normalizeCollectedResponseText(section.text)) return section;
+    const next = lateBySite.get(section.siteId);
+    return next && roundtableReplyText(next) ? next : section;
+  });
 }
 
 function clearSentAttachments() {
@@ -1979,11 +2126,20 @@ function clearSentAttachments() {
  * 又没有关闭入口（回车还会把整段对照广播出去）。改成独立面板，可关闭/复制/按需放入输入框。
  */
 let roundtableResultText = "";
+// 面板内容不含输入框原文，所以两种面板的区别只在"放回去"的位置：
+// 圆桌追加在后面，合并最新放在原提问之前。
+let resultInsertMode = "append";
 
-function showRoundtableResult(text) {
+function showRoundtableResult(text, options = {}) {
   const body = String(text || "").trim();
   roundtableResultText = body;
+  resultInsertMode = options.insertMode === "prefix" ? "prefix" : "append";
   if (!roundtableResultEl || !roundtableResultBodyEl) return;
+  if (roundtableResultTitleEl) {
+    roundtableResultTitleEl.textContent = t(options.titleKey || "roundtable_result_title");
+  }
+  // 收起状态下整个面板是不显示的，先展开，否则用户点了按钮看不到任何结果。
+  if (inputBubbleCollapsed) setInputBubbleCollapsed(false);
   roundtableResultBodyEl.textContent = body || t("roundtable_result_empty");
   roundtableResultEl.classList.remove("hidden");
   roundtableResultEl.classList.toggle("is-empty", !body);
@@ -2025,7 +2181,12 @@ async function copyRoundtableResult() {
 function insertRoundtableResultIntoPrompt() {
   if (!roundtableResultText) return;
   const current = String(promptEl.value || "").trim();
-  promptEl.value = current ? `${current}\n\n${roundtableResultText}` : roundtableResultText;
+  // 圆桌是把各家回答追加到已有提问之后；合并最新是"素材在前、原提问在后"。
+  promptEl.value = !current
+    ? roundtableResultText
+    : resultInsertMode === "prefix"
+      ? `${roundtableResultText}\n\n${current}`
+      : `${current}\n\n${roundtableResultText}`;
   autoResizePrompt();
   hideRoundtableResult();
   keepPromptFocus();
@@ -2048,39 +2209,54 @@ async function runRoundtable() {
     return;
   }
 
-  const message = promptEl.value.trim();
+  const draft = promptEl.value.trim();
+  const previous = draft ? null : lastManualBroadcast;
+  const message = draft || previous?.message;
   if (!message) {
     setSendStatus(t("roundtable_need_prompt"), false);
     return;
   }
-  const requestedSiteIds = currentTargetSiteIds();
-  // 独立窗口站点没有 iframe，收不到广播也不会回传回复，必须先剔除。
-  const runSiteIds = requestedSiteIds.filter((siteId) => !isStandaloneSite(siteId));
-  if (!runSiteIds.length) {
+  const requestedSiteIds = previous
+    ? previous.siteIds.filter((id) => {
+      const sent = latestSendBySite.get(id);
+      return sent?.requestId === previous.requestId && sent.frame.isConnected;
+    })
+    : [...new Set(currentTargetSiteIds())];
+  // 目标只能是当前真正打开的面板：独立窗口和已关闭的面板都没有 iframe，
+  // 消息发过去不会有任何回包，只会把这一轮拖到空答超时。
+  const { targets: runSiteIds, skipped: skippedNoPane } = splitOfflinePanes(
+    requestedSiteIds.filter((siteId) => !isStandaloneSite(siteId))
+  );
+  if (runSiteIds.length < 2) {
     setSendStatus(t("roundtable_need_sites"), false);
     return;
   }
   const skippedStandalone = requestedSiteIds.filter((siteId) => isStandaloneSite(siteId));
   if (skippedStandalone.length) {
     setSendStatus(formatText(t("standalone_skipped"), { sites: sendingSiteLabel(skippedStandalone) }), false);
+  } else if (skippedNoPane.length) {
+    setSendStatus(formatText(t("no_live_pane_skipped"), { sites: sendingSiteLabel(skippedNoPane) }), false);
   }
 
   const run = { cancelled: false, original: message, siteIds: [...runSiteIds] };
   roundtableRun = run;
   setRoundtableButtonState(true);
   try {
-    // 先记下“发送前各自的最新回答”，否则第 1 轮会把旧答案误当成新回复。
-    const baseline = await collectRoundtableBaseline(run.siteIds);
-    if (run.cancelled) return;
-
-    const firstRound = await dispatchPromptToSites(message, run.siteIds, [], { broadcastAll: false });
-    if (!firstRound.ok) return;
-    clearSentAttachments();
+    const firstRound = previous || await dispatchPromptToSites(message, run.siteIds, [], { broadcastAll: false });
+    if (!firstRound.ok || run.cancelled) return;
+    if (!previous) {
+      lastManualBroadcast = null;
+      clearSentAttachments();
+    }
 
     await waitActiveSendSettled(run);
     if (run.cancelled) return;
 
-    const roundOne = await waitRoundtableRound(run, run.siteIds, "roundtable_status_round1", baseline);
+    const roundOne = await recollectEmptySections(
+      await waitRoundtableRound(run, run.siteIds, "roundtable_status_round1", firstRound.requestId),
+      run,
+      firstRound.requestId
+    );
     if (run.cancelled) return;
 
     const usable = roundOne.filter((section) => normalizeCollectedResponseText(section.text));
@@ -2093,30 +2269,37 @@ async function runRoundtable() {
     // aws）再塞一条只会继续排队，还会把它拖进第 2 轮的等待里。
     const roundTwoSiteIds = usable.map((section) => section.siteId);
     if (roundTwoSiteIds.length < 2) {
-      showRoundtableResult(buildRoundtableComparison(run.original, usable));
       setSendStatus(formatText(t("roundtable_too_few"), { sites: sendingSiteLabel(roundTwoSiteIds) }), false);
       return;
     }
     const roundTwoPrompt = buildRoundtablePrompt(run.original, usable);
 
-    const roundTwoBaseline = new Map(
-      roundOne.map((section) => [section.siteId, normalizeCollectedResponseText(section.text)])
-    );
+    const peerPrompts = new Map(roundTwoSiteIds.map((siteId) => [
+      siteId, buildRoundtablePrompt(run.original, usable.filter((section) => section.siteId !== siteId))
+    ]));
 
     setSendStatus(t("roundtable_status_collect2"), true);
-    const secondRound = await dispatchPromptToSites(roundTwoPrompt, roundTwoSiteIds, [], { broadcastAll: false });
+    const secondRound = await dispatchPromptToSites(roundTwoPrompt, roundTwoSiteIds, [], { broadcastAll: false, peerPrompts });
     if (!secondRound.ok) return;
+    lastManualBroadcast = null;
 
     await waitActiveSendSettled(run);
     if (run.cancelled) return;
 
-    const roundTwo = await waitRoundtableRound(run, roundTwoSiteIds, "roundtable_status_round2", roundTwoBaseline);
+    const roundTwo = await recollectEmptySections(
+      await waitRoundtableRound(run, roundTwoSiteIds, "roundtable_status_round2", secondRound.requestId),
+      run,
+      secondRound.requestId
+    );
     if (run.cancelled) return;
 
     const comparison = buildRoundtableComparison(run.original, roundTwo);
     // 结果进独立面板，不动输入框里用户已经写的东西。
     showRoundtableResult(comparison);
-    setSendStatus(t("roundtable_done"), false);
+    setSendStatus(formatText(t("roundtable_done"), {
+      done: roundTwo.filter((section) => roundtableReplyText(section)).length,
+      total: roundTwoSiteIds.length
+    }), false);
     window.setTimeout(() => {
       if (!roundtableRun) setSendStatus("", false);
     }, 3000);
@@ -2391,7 +2574,9 @@ function refreshMentionDropdown() {
  * 普通发送与圆桌都走这里，区别只在于调用方是否清空输入框。
  */
 async function dispatchPromptToSites(message, targetSiteIds, files = [], options = {}) {
-  const ids = Array.isArray(targetSiteIds) ? targetSiteIds.filter((siteId) => getSiteById(siteId)) : [];
+  const requestedIds = Array.isArray(targetSiteIds) ? targetSiteIds.filter((siteId) => getSiteById(siteId)) : [];
+  // 没有面板的站点发不出消息，等它的 ack 只会白等到超时。
+  const ids = filterToLivePanes(requestedIds);
   if (!ids.length) return { ok: false, targetSiteIds: [] };
   if (activeSendRequest && pendingSendSubmittedCount(activeSendRequest) < activeSendRequest.siteIds.length) {
     return { ok: false, targetSiteIds: [] };
@@ -2402,7 +2587,7 @@ async function dispatchPromptToSites(message, targetSiteIds, files = [], options
   startSendingFeedback(ids, requestId);
   await flushUiFrame();
 
-  legacyRuntimeSendContext = { requestId, broadcastAll };
+  legacyRuntimeSendContext = { requestId, broadcastAll, peerPrompts: options.peerPrompts };
   try {
     legacyRuntimeTransport.sendPrompt(ids, message);
   } finally {
@@ -2465,6 +2650,9 @@ async function onSend() {
 
   const dispatched = await dispatchPromptToSites(message, targetSiteIds, files);
   if (!dispatched.ok) return;
+  lastManualBroadcast = message
+    ? { ok: true, message, requestId: dispatched.requestId, siteIds: dispatched.targetSiteIds }
+    : null;
 
   promptEl.value = "";
   pendingAttachments = [];
@@ -2682,7 +2870,7 @@ function bindEvents() {
       if (site) void openSiteWindow(site);
       return;
     }
-    const standaloneBack = event.target.closest(".pane-standalone-back-btn");
+    const standaloneBack = event.target.closest(".pane-standalone-back-btn, .pane-standalone-back-body");
     if (standaloneBack) {
       const siteId = standaloneBack.getAttribute("data-site-id");
       if (siteId) setSiteStandalone(siteId, false);
@@ -2698,6 +2886,23 @@ function bindEvents() {
         window.open(targetUrl, "_blank", "noopener,noreferrer");
       }
       promptEl.focus();
+      return;
+    }
+    const reloadBtn = event.target.closest(".pane-reload-btn");
+    if (reloadBtn) {
+      const siteId = reloadBtn.getAttribute("data-site-id");
+      const frame = siteId ? panesEl.querySelector(`iframe[data-site-id="${siteId}"]`) : null;
+      if (frame) {
+        // 扩展更新后，已经存在的 iframe 仍跑着旧的内容脚本（选择器/诊断都是旧的），
+        // 只有重设 src 才会把新代码注入进去。
+        const src = frame.getAttribute("src");
+        if (src) {
+          latestSendBySite.delete(siteId);
+          frame.setAttribute("src", src);
+        }
+        const pane = frame.closest(".pane");
+        if (pane) pane.classList.add("is-loading");
+      }
       return;
     }
     const btn = event.target.closest(".pane-focus-btn");
@@ -3089,7 +3294,7 @@ function initDraggableBubble(targetId) {
   let baseBottom = 0;
 
   target.addEventListener("mousedown", (e) => {
-    const blocked = e.target.closest("textarea, button, input, a, label");
+    const blocked = e.target.closest("textarea, button, input, a, label, .roundtable-result");
     if (blocked) return;
 
     const rect = target.getBoundingClientRect();
@@ -3129,7 +3334,28 @@ function initDraggableBubble(targetId) {
   });
 }
 
+/**
+ * 标题带上版本号：改完代码刷新扩展后，一眼就能确认当前页面跑的是不是新版本
+ * （扩展重载不会刷新已经打开的页面，这是最容易误判"改了没生效"的地方）。
+ */
+function applyAppVersion() {
+  let name = "Side-by-Side AI";
+  let version = "";
+  try {
+    const manifest = chrome.runtime.getManifest();
+    name = String(manifest?.name || name);
+    version = String(manifest?.version || "");
+  } catch (_error) {
+    /* 取不到就保持默认标题 */
+  }
+  const label = version ? `${name} v${version}` : name;
+  document.title = label;
+  const versionEl = document.getElementById("app-version");
+  if (versionEl) versionEl.textContent = version ? `v${version}` : "";
+}
+
 async function init() {
+  applyAppVersion();
   await loadCustomSites();
   await loadSiteOrder();
   await loadSelectedSites();

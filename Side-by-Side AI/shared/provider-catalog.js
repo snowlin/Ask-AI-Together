@@ -16,7 +16,13 @@
       matchHosts: ["chatgpt.com", "chat.openai.com"],
       homeUrl: "https://chatgpt.com/",
       newChatUrl: "https://chatgpt.com/",
-      inputSelectors: ["#prompt-textarea", 'div.ProseMirror[contenteditable="true"]', 'div[contenteditable="true"]', "textarea"],
+      inputSelectors: [
+        '#prompt-textarea',
+        '[data-testid="composer-input"] [contenteditable="true"]',
+        '[data-testid="composer-input"][contenteditable="true"]',
+        '[contenteditable="true"][aria-label="Ask ChatGPT"]',
+        'textarea[placeholder="Ask ChatGPT"]'
+      ],
       sendSelectors: [
         'button[data-testid="send-button"]',
         'button[aria-label*="Send prompt" i]',
@@ -27,9 +33,9 @@
       busySelectors: ['button[data-testid="stop-button"]', '[data-testid="stop-button"]'],
       newChatSelectors: ['[data-testid="create-new-chat-button"]', "a.no-draggable", 'a[href="/"]'],
       responseSelectors: [
+        '[data-markdown-text-style="assistant-message"]',
         '[data-message-author-role="assistant"]',
-        'article [data-message-author-role="assistant"]',
-        '[data-testid="conversation-turn"] [data-message-author-role="assistant"]'
+        '[data-turn="assistant"] .markdown'
       ]
     },
     {
@@ -85,7 +91,13 @@
       inputSelectors: ["div.ql-editor", "textarea", 'div[contenteditable="true"]'],
       sendSelectors: [".icon-send", 'button[type="submit"]'],
       newChatSelectors: [".yb-common-nav__trigger", 'a[href="/"]'],
-      responseSelectors: ['[data-role="assistant"]', ".agent-message", ".markdown-body"]
+      responseSelectors: [
+        ".agent-chat__bubble--ai .hyc-common-markdown",
+        ".agent-chat__conv--ai__speech_show .hyc-common-markdown",
+        '[data-role="assistant"]',
+        ".agent-message",
+        ".markdown-body"
+      ]
     },
     {
       id: "grok",

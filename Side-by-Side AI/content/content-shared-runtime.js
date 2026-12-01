@@ -129,12 +129,42 @@
         providerId: providerId
       });
     }
+    var expectedSendId = String(context?.payload?.sendRequestId || "");
     var text = String(extractLatestResponseText() || "");
+    var generating = typeof siteBusySignal === "function" && siteBusySignal(site);
+    if (expectedSendId && typeof latestContentSend !== "undefined") {
+      var send = latestContentSend;
+      var sameReply = send?.baseline.latestReply === normalizeEditableText(text);
+      var replyCount = sameReply ? collectReplyNodes(site, findFirst(site.inputSelectors)).length : 0;
+      if (send?.requestId !== expectedSendId || !send.submitted || (sameReply && replyCount <= send.baseline.replyCount)) {
+        return makeOutcome("response-empty", {
+          action: "collectLatest",
+          requestId: String(context?.requestId || ""),
+          providerId: providerId,
+          reason: generating ? "still-generating" : "no-reply-for-latest-send"
+        });
+      }
+    }
+    // 空文本有三种完全不同的含义：真的没回答、还在生成、或者选择器根本没命中。
+    // 上层拿到 response-empty 会写进结果面板，所以这里必须把定位信息带上，
+    // 否则每次只能看到一句"未获取到回复"。
+    var reason = generating ? "still-generating" : "";
+    if (!text) {
+      var diag = typeof readLastExtractionDiagnostic === "function" ? readLastExtractionDiagnostic() : null;
+      if (diag) {
+        // 带上识别到的站点 id：如果这里是 generic 而目标是 chatgpt，就是匹配错了站点。
+        var diagnostic = (site.id || "?") + " "
+          + diag.path + ":" + diag.matched + "/" + diag.accepted
+          + (diag.relaxed ? "/r" + diag.relaxed : "");
+        reason = reason ? reason + " " + diagnostic : diagnostic;
+      }
+    }
     return makeOutcome(text ? "response-found" : "response-empty", {
       action: "collectLatest",
       requestId: String(context?.requestId || ""),
       providerId: providerId,
-      text: text
+      text: text,
+      reason: reason
     });
   }
 

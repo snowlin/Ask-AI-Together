@@ -4,12 +4,23 @@ function findFirst(selectors) {
   return queryDeepFirst(selectors) || null;
 }
 
+/**
+ * 面板被折叠成 display:none 时（例如聚焦模式下的非聚焦面板），iframe 里的
+ * 整个文档都没有布局盒，getBoundingClientRect 全是 0。这时不能据此判断
+ * 内容不可见——DOM 和文本都还在，判成不可见就等于"没有回复"。
+ */
+function documentHasLayout() {
+  const rect = document.body?.getBoundingClientRect?.();
+  return Boolean(rect && rect.width > 0 && rect.height > 0);
+}
+
 function isVisible(el) {
   if (!el) return false;
   const style = window.getComputedStyle(el);
   if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
   const rect = el.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  if (rect.width > 0 && rect.height > 0) return true;
+  return !documentHasLayout();
 }
 
 function isEnabled(el) {
@@ -95,6 +106,16 @@ function queryDeepFirstVisible(selectors, root = document) {
 function queryDeepFirstVisibleEnabled(selectors, root = document) {
   const all = queryDeepAll(selectors, root);
   return all.find((el) => isVisible(el) && isEnabled(el)) || null;
+}
+
+/**
+ * 输入框解析要优先取"看得见"的那个。ChatGPT 打开 Canvas、或者页面切成多个
+ * composer 时，DOM 里往往还留着一个隐藏的旧编辑器；按文档顺序取第一个，
+ * 就会把文本注入到隐藏编辑器里——发送按钮点的是另一个 composer，消息发不出去。
+ */
+function queryDeepFirstUsableInput(selectors, root = document) {
+  const all = queryDeepAll(selectors, root);
+  return all.find((el) => isVisible(el) && isEnabled(el)) || all.find(isVisible) || all[0] || null;
 }
 
 function sleep(ms) {

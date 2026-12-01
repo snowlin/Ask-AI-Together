@@ -303,6 +303,7 @@ context.normalizeEditableText = (value) => String(value || "").trim();
 context.extractLatestResponseText = () => "";
 context.readInputValue = (node) => String(node?.value || "");
 context.findFirst = () => inputEl;
+context.queryDeepFirstUsableInput = () => inputEl;
 context.setInputValue = (node, value) => {
   node.value = String(value || "");
   return true;
@@ -310,7 +311,7 @@ context.setInputValue = (node, value) => {
 context.sleep = () => Promise.resolve();
 context.waitFor = (predicate) => Promise.resolve(predicate());
 context.queryDeepAll = () => [];
-context.isVisible = () => false;
+context.isVisible = () => true;
 context.submitSend = async () => ({ submitted: true, via: "button" });
 context.clickSendWithRetry = async () => true;
 

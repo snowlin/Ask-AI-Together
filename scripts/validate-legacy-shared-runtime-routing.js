@@ -111,7 +111,9 @@ class FakeElement {
   }
 
   get classList() {
-    return new Set(String(this.attrs.class || "").split(/\s+/).filter(Boolean));
+    const tokens = new Set(String(this.attrs.class || "").split(/\s+/).filter(Boolean));
+    tokens.contains = (token) => tokens.has(token);
+    return tokens;
   }
 
   getAttribute(name) {
@@ -510,6 +512,33 @@ async function flushPromises() {
   assert.equal(sharedCalls.at(-1)?.method, "collectLatest");
   assert.equal(parentWindow.calls.at(-1)?.message?.type, "LAST_RESPONSE");
   assert.equal(parentWindow.calls.at(-1)?.message?.payload?.text, "shared latest");
+
+  const inline = el(context.document, "textarea", { placeholder: "Start writing" }, "");
+  const composer = el(context.document, "div", { contenteditable: "true" }, "");
+  const composerScope = el(context.document, "div", { "data-testid": "composer-input" }, "", {}, [composer]);
+  context.document.replaceChildren(inline, composerScope);
+  assert.equal(vm.runInContext("queryDeepFirstUsableInput(currentSite().inputSelectors)", context), composer);
+  setPage(context.document);
+
+  vm.runInContext(`latestContentSend = {
+    requestId: "send-2",
+    submitted: true,
+    baseline: { latestReply: "shared latest", replyCount: 1 }
+  }`, context);
+  const collectRound = async () => {
+    dispatchMessage(messageListeners, {
+      type: "COLLECT_LAST_RESPONSE",
+      payload: { requestId: "collect-2", sendRequestId: "send-2" },
+      config: { siteId: "chatgpt" }
+    });
+    await flushPromises();
+    return parentWindow.calls.at(-1)?.message?.payload;
+  };
+  assert.equal((await collectRound()).text, "");
+  assert.equal((await collectRound()).reason, "no-reply-for-latest-send");
+
+  context.document.querySelector('[data-message-author-role="assistant"]').textContent = "current round";
+  assert.equal((await collectRound()).text, "current round");
 
   setHost(context, "claude.ai");
   setClaudePage(context.document);

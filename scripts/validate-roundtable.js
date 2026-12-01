@@ -56,7 +56,7 @@ assert.match(legacyApp, /const dispatched = await dispatchPromptToSites\(message
 assert.doesNotMatch(extractFunction(legacyApp, "dispatchPromptToSites"), /promptEl\.value = ""/);
 // 圆桌期间不接受手动发送，否则游离消息会打乱轮次判定
 assert.match(legacyApp, /if \(roundtableRun\) return;/);
-assert.match(legacyApp, /const baseline = await collectRoundtableBaseline\(run\.siteIds\);/);
+
 
 // 结果必须落在可关闭的面板里，不能再塞进输入框：输入框塞满后既盖住分屏，
 // 又没有关闭入口，回车还会把整段对照广播给所有站点。
@@ -92,6 +92,22 @@ for (const ch of legacyCss) {
   assert.ok(braceDepth >= 0 && parenDepth >= 0, "styles.css 出现多余的闭合符号");
 }
 assert.equal(braceDepth, 0, "styles.css 大括号未配平，其后规则会全部失效");
+
+// .bubble::before 是铺满输入区的拖拽热区（absolute + pointer-events: auto）。
+// 结果面板必须定位并抬到它之上，否则按钮点不动、滚轮也滚不动 —— 纯浏览器行为，
+// 单元测试抓不到，只能把这条约束钉在样式文本上。
+const resultPanelRule = legacyCss.slice(
+  legacyCss.indexOf("\n.roundtable-result {"),
+  legacyCss.indexOf("}", legacyCss.indexOf("\n.roundtable-result {"))
+);
+assert.match(resultPanelRule, /position:\s*relative/, "结果面板缺少 position: relative，会被拖拽热区盖住");
+assert.match(resultPanelRule, /z-index:\s*[1-9]/, "结果面板缺少 z-index，会被拖拽热区盖住");
+
+// 缓存里只能留下形态正确的面板：占位卡片和 iframe 的切换靠重渲染完成，
+// 若无脑把旧卡片塞回缓存，"放回分屏"就会一直复用它，按钮看起来没反应。
+assert.match(legacyApp, /const paneIsStandalone = pane\.classList\.contains\("is-standalone"\)/);
+assert.match(legacyApp, /if \(paneIsStandalone !== isStandaloneSite\(siteId\)\)/);
+assert.match(legacyApp, /if \(paneIsStandalone !== isStandaloneSite\(siteId\)\) \{\s*\n\s*pane\.remove\(\);/);
 
 /* ── 2. i18n 两种语言都要有 ───────────────────────────────── */
 const zhBlock = legacyApp.slice(legacyApp.indexOf("  zh: {"), legacyApp.indexOf("  en: {"));
@@ -131,6 +147,7 @@ for (const key of roundtableKeys) {
 const stateMachineSource = [
   extractFunction(legacyApp, "roundtableWait"),
   extractFunction(legacyApp, "waitRoundtableRound"),
+  extractFunction(legacyApp, "roundtableReplyText"),
   extractFunction(legacyApp, "buildRoundtablePrompt"),
   extractFunction(legacyApp, "buildRoundtableComparison")
 ].join("\n\n");
@@ -145,9 +162,7 @@ const context = {
   ROUNDTABLE_POLL_MS: 1000,
   ROUNDTABLE_FIRST_POLL_MS: 1000,
   ROUNDTABLE_STABLE_POLLS: 2,
-  ROUNDTABLE_EMPTY_GIVEUP_MS: 20000,
-  ROUNDTABLE_STALE_GIVEUP_MS: 6000,
-  ROUNDTABLE_ROUND_TIMEOUT_MS: 120000,
+  ROUNDTABLE_ROUND_TIMEOUT_MS: 300000,
   ROUNDTABLE_COLLECT_TIMEOUT_MS: 100,
   sendBtnEl: {},
   // 假时钟：roundtableWait 内部就是 window.setTimeout(resolve, ms)
@@ -171,10 +186,13 @@ const context = {
   sendingSiteLabel: (ids) => ids.join("、"),
   setSendStatus: (message) => statusLog.push(message),
   normalizeCollectedResponseText: (text) => String(text || "").trim(),
-  collectLatestResponses: async () => {
+  collectLatestResponses: async (_ids, { sendRequestId }) => {
+    assert.equal(sendRequestId, "round-send");
     pollCount += 1;
-    assert.ok(pollCount <= 200, "状态机没有收敛，轮询次数超上限");
-    return pollProvider(pollCount);
+    assert.ok(pollCount <= 305, "状态机没有收敛，轮询次数超上限");
+    return pollProvider(pollCount).map((section) =>
+      section.text === "old answer" ? { ...section, text: "" } : section
+    );
   }
 };
 context.globalThis = context;
@@ -185,7 +203,7 @@ function snapshot(entries) {
   return Object.entries(entries).map(([siteId, text]) => ({ siteId, siteName: siteId, text }));
 }
 
-async function runRound(siteIds, baseline) {
+async function runRound(siteIds) {
   fakeNow = 0;
   pollCount = 0;
   statusLog.length = 0;
@@ -194,7 +212,7 @@ async function runRound(siteIds, baseline) {
     run,
     run.siteIds,
     "roundtable_status_round1",
-    new Map(Object.entries(baseline))
+    "round-send"
   );
   return { result, elapsed: fakeNow, polls: pollCount };
 }
@@ -216,26 +234,32 @@ async function runRound(siteIds, baseline) {
       assert.ok(n - 1 < frames.length, `轮询次数超出预期（第 ${n} 次），状态机没有按稳定规则收敛`);
       return snapshot(frames[n - 1]);
     };
-    const { result, elapsed } = await runRound(["a", "b"], { a: "old answer", b: "old answer" });
+    const { result, elapsed } = await runRound(["a", "b"]);
     assert.equal(result.find((s) => s.siteId === "a").text, "new part one-final");
     assert.equal(result.find((s) => s.siteId === "b").text, "new partial");
     assert.ok(elapsed >= 3000, `不应在第一轮就结束，实际 ${elapsed}ms`);
   }
 
-  /* 3.2 一直不回复（文本停在旧答案）的站点必须在兜底时间内放行 */
+  // ChatGPT can think for 2m57s before revealing a completed answer.
   {
-    pollProvider = () => snapshot({ a: "old answer", b: "done answer" });
-    const { result, elapsed, polls } = await runRound(["a", "b"], { a: "old answer", b: "" });
-    assert.ok(elapsed < 24000, `旧答案站点应当在兜底时间附近放行，实际 ${elapsed}ms`);
-    assert.ok(polls <= 30, `轮询次数过多（${polls}）`);
-    assert.equal(result.find((s) => s.siteId === "b").text, "done answer");
+    pollProvider = () => [
+      ...snapshot({ a: "Fast answer", b: "Late answer" }),
+      { siteId: "c", siteName: "c", text: "Third answer" }
+    ].map((section) => section.siteId === "b" && fakeNow < 177000
+      ? { ...section, text: fakeNow < 90000 ? "" : "Partial answer", reason: "still-generating" }
+      : section);
+    const { result, elapsed } = await runRound(["a", "b", "c"]);
+    assert.ok(elapsed >= 177000 && elapsed < 185000);
+    assert.equal(result.find((section) => section.siteId === "b").text, "Late answer");
   }
 
-  /* 3.3 全程空回复也要收敛，不能跑满整轮超时 */
+  // A pane that never replies is released at the overall deadline.
   {
-    pollProvider = () => snapshot({ a: "", b: "" });
-    const { elapsed } = await runRound(["a", "b"], { a: "", b: "" });
-    assert.ok(elapsed < 60000, `空回复应当在放弃阈值后结束，实际 ${elapsed}ms`);
+    pollProvider = () => snapshot({ a: "old answer", b: "done answer" });
+    const { result, elapsed } = await runRound(["a", "b"]);
+    assert.ok(elapsed >= 300000 && elapsed < 302000);
+    assert.equal(result.find((section) => section.siteId === "a").text, "");
+    assert.equal(result.find((section) => section.siteId === "b").text, "done answer");
   }
 
   /* 3.4 第 2 轮 prompt 要带上原问题、彼此答案与针对性要求 */
@@ -264,6 +288,51 @@ async function runRound(siteIds, baseline) {
     assert.match(text, /^【圆桌第 2 轮对照】/);
     assert.match(text, /…/);
     assert.match(text, /\[Gemini\]\n\[未获取到回复\]/);
+  }
+
+  // 一个新问题会执行两轮。空输入可以接续本页此前发出的首轮。
+  for (const resume of [false, true]) {
+    const sends = [];
+    const collected = [];
+    let result = "";
+    const siteIds = ["a", "b", "c"];
+    Object.assign(context, {
+      promptEl: { value: resume ? "" : "Original question" },
+      lastManualBroadcast: resume ? { ok: true, message: "Original question", requestId: "sent-before", siteIds } : null,
+      latestSendBySite: new Map(siteIds.map((id) => [id, { requestId: "sent-before", frame: { isConnected: true } }])),
+      roundtableRun: null,
+      activeSendRequest: null,
+      currentTargetSiteIds: () => siteIds,
+      splitOfflinePanes: (targets) => ({ targets, skipped: [] }),
+      isStandaloneSite: () => false,
+      setRoundtableButtonState: () => {},
+      clearSentAttachments: () => {},
+      waitActiveSendSettled: async () => {},
+      recollectEmptySections: async (sections) => sections,
+      waitRoundtableRound: async (_run, _ids, stage, requestId) => {
+        collected.push(requestId);
+        return stage === "roundtable_status_round1"
+          ? snapshot({ a: "Alpha answer", b: "Beta answer", c: "Gamma answer" })
+          : snapshot({ a: "Alpha review", b: "Beta review", c: "Gamma review" });
+      },
+      dispatchPromptToSites: async (message, ids, _files, options) => {
+        sends.push({ message, ids, options });
+        return { ok: true, requestId: options.peerPrompts ? "review" : "first" };
+      },
+      showRoundtableResult: (text) => { result = text; }
+    });
+    vm.runInContext(runRoundtableSource, context);
+    await context.runRoundtable();
+    assert.equal(sends.length, resume ? 1 : 2);
+    assert.deepEqual(collected, [resume ? "sent-before" : "first", "review"]);
+    const { peerPrompts } = sends.at(-1).options;
+    assert.equal(peerPrompts.size, 3);
+    assert.match(peerPrompts.get("a"), /Original question[\s\S]*Beta answer[\s\S]*Gamma answer/);
+    assert.doesNotMatch(peerPrompts.get("a"), /Alpha answer/);
+    assert.match(peerPrompts.get("b"), /Alpha answer[\s\S]*Gamma answer/);
+    assert.doesNotMatch(peerPrompts.get("b"), /Beta answer/);
+    assert.match(result, /Alpha review[\s\S]*Beta review[\s\S]*Gamma review/);
+    assert.equal(context.lastManualBroadcast, null);
   }
 
   console.log("roundtable validation passed");

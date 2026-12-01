@@ -69,4 +69,46 @@ assert.equal(
   "[ChatGPT]\nAnswer\n\n---------\n\n"
 );
 
-console.log("combine follow-up template validation passed");
+async function validateCombinePanelRefresh() {
+  let sections = [{ siteName: "ChatGPT", text: "Previous answer" }];
+  let panelText = "";
+  let status = "";
+  Object.assign(context, {
+    mentionSiteIds: [],
+    selectedSiteIds: ["chatgpt", "chatgpt"],
+    splitOfflinePanes: (ids) => ({ targets: ids, skipped: [] }),
+    combineLatestBtnEl: null,
+    legacyRuntimeTransport: {
+      collectLatest(ids) {
+        assert.deepEqual(Array.from(ids), ["chatgpt"]);
+        return sections;
+      }
+    },
+    COMBINE_LATEST_TIMEOUT_MS: 3000,
+    normalizeCollectedResponseText: context.AskAiTogetherTextFormat.normalizeCollectedResponseText,
+    buildCombinedLatestPrompt,
+    showRoundtableResult: (text) => { panelText = text; },
+    t: (key) => key,
+    formatText: (_template, { merged, total }) => `${merged}/${total}`,
+    setSendStatus: (text) => { status = text; }
+  });
+  const combineSource = legacyAppSource.match(/^async function combineLatestResponsesIntoPrompt\(\) \{[\s\S]*?^\}/m)[0];
+  vm.runInContext(combineSource, context, { filename: "legacy/app.js" });
+
+  await context.combineLatestResponsesIntoPrompt();
+  assert.match(panelText, /Previous answer/);
+  assert.equal(status, "1/1");
+
+  sections = [{ siteName: "ChatGPT", text: "", status: "response-empty" }];
+  await context.combineLatestResponsesIntoPrompt();
+  assert.match(panelText, /Unavailable \(response-empty\)/);
+  assert.doesNotMatch(panelText, /Previous answer/);
+  assert.equal(status, "0/1");
+}
+
+validateCombinePanelRefresh().then(() => {
+  console.log("combine follow-up template validation passed");
+}).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

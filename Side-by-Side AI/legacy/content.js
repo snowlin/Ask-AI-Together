@@ -141,6 +141,7 @@
       timeoutMs: Number(data?.payload?.timeoutMs || 0),
       payload: {
         action,
+        sendRequestId: String(data?.payload?.sendRequestId || ""),
         message: String(data?.message || ""),
         files: data?.payload?.files || data?.payload?.images || []
       }

@@ -157,6 +157,7 @@ body {
 }
 
 .pane-toolbar .pane-focus-btn,
+.pane-toolbar .pane-reload-btn,
 .pane-toolbar .pane-open-btn {
   position: static;
   width: 34px;
@@ -181,12 +182,18 @@ body {
   order: 1;
 }
 
+.pane-toolbar .pane-reload-btn {
+  order: 2;
+}
+
 .pane-toolbar .pane-focus-btn:hover,
+.pane-toolbar .pane-reload-btn:hover,
 .pane-toolbar .pane-open-btn:hover {
   background: var(--surface-2);
 }
 
 .pane-toolbar .pane-focus-btn .icon,
+.pane-toolbar .pane-reload-btn .icon,
 .pane-toolbar .pane-open-btn .icon {
   width: 16px;
   height: 16px;
@@ -804,6 +811,15 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
   margin: 0;
   font-size: 18px;
   font-weight: 650;
+}
+
+.app-version {
+  margin: 0 auto 0 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 
 .panel-head-actions {
@@ -1499,7 +1515,8 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
   color: var(--text-muted);
 }
 
-.pane-standalone-launch {
+.pane-standalone-launch,
+.pane-standalone-back-body {
   margin-top: 4px;
   padding: 8px 14px;
   border: 1px solid var(--line-strong);
@@ -1511,8 +1528,14 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
   transition: background var(--trans);
 }
 
-.pane-standalone-launch:hover {
+.pane-standalone-launch:hover,
+.pane-standalone-back-body:hover {
   background: var(--surface-2);
+}
+
+.pane-standalone-back-body {
+  border-color: var(--line);
+  color: var(--text-muted);
 }
 
 /* ── 圆桌讨论 ───────────────────────────────────────────────── */
@@ -1561,6 +1584,10 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
   display: flex;
   flex-direction: column;
   max-height: min(320px, 38vh);
+  /* .bubble::before 是铺满整个输入区的拖拽热区（position: absolute + pointer-events: auto），
+     未定位的元素会被它盖住，按钮点不动、滚轮也不生效。抬到拖拽层之上才收得到事件。 */
+  position: relative;
+  z-index: 2;
 }
 
 .roundtable-result.hidden {
@@ -1635,6 +1662,7 @@ body.pane-focus-mode .bubble-input.is-collapsed .input-row {
   margin: 0;
   padding: 10px 12px 12px;
   overflow: auto;
+  overscroll-behavior: contain;
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;

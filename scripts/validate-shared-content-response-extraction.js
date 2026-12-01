@@ -13,6 +13,7 @@ const contentResponsePath = path.join(repoRoot, "Side-by-Side AI", "content", "c
 const responseSource = `${fs.readFileSync(contentResponsePath, "utf8")}
 globalThis.__sharedResponseTestApi = {
   extractLatestResponseText,
+  readLastExtractionDiagnostic,
   setLastSubmittedPromptText(value) {
     rememberSubmittedPromptText(value);
   }
@@ -324,5 +325,102 @@ setPage(
   ])
 );
 assert.equal(api.extractLatestResponseText(), "OK CLAUDE ACCESSIBLE HEADING\n\nSecond paragraph survives.");
+
+// 短答回归：ChatGPT 只回一个 "Yes" 也是完整回复，不能因为字数被丢掉。
+api.setLastSubmittedPromptText("");
+setPage(
+  context,
+  "chatgpt.com",
+  el("main", {}, "", {}, [
+    el("div", { id: "prompt-textarea", contenteditable: "true" }, "", { top: 90, bottom: 110 }),
+    el("article", {}, "", { top: 10, bottom: 40 }, [
+      el("div", { "data-message-author-role": "user" }, "should this ship?", { top: 10, bottom: 20 }),
+      el("div", { "data-message-author-role": "assistant" }, "Yes", { top: 24, bottom: 40 })
+    ])
+  ])
+);
+assert.equal(api.extractLatestResponseText(), "Yes");
+
+// 纯按钮文案（没有会话内容）仍然要拒掉，避免把 UI 当成回复。
+setPage(
+  context,
+  "chatgpt.com",
+  el("main", {}, "", {}, [
+    el("div", { id: "prompt-textarea", contenteditable: "true" }, "", { top: 90, bottom: 110 }),
+    el("div", { class: "prose" }, "Copy", { top: 10, bottom: 30 })
+  ])
+);
+assert.equal(api.extractLatestResponseText(), "");
+
+// A user turn can wrap a prompt that already contains formatted merged results.
+setPage(context, "chatgpt.com", el("main", {}, "", {}, [
+  el("article", {}, "", {}, [
+    el("div", { "data-message-author-role": "user" },
+      "[ChatGPT]\n[Unavailable] (response-empty)\nCopy")
+  ])
+]));
+assert.equal(api.extractLatestResponseText(), "");
+
+// A collapsed frame has no useful screen positions, and successive Gemini
+// replies can match different selectors.
+setPage(context, "gemini.google.com", el("main", {}, "", {}, [
+  el("div", { class: "response-content" }, "Older reply", { width: 0, height: 0, top: 0, bottom: 0 }),
+  el("message-content", {}, "Gemini said:\nLatest reply", { width: 0, height: 0, top: 0, bottom: 0 })
+]));
+context.document.rect.width = context.document.rect.height = 0;
+assert.equal(api.extractLatestResponseText(), "Latest reply");
+
+// The current ChatGPT message body uses a semantic markdown attribute.
+setPage(context, "chatgpt.com", el("div", {}, "", {}, [
+  el("div", { "data-markdown-text-style": "assistant-message" }, "Previous reply", { top: 10, bottom: 40 }),
+  el("div", { "data-markdown-text-style": "user-message" }, "Do not copy this user message", { top: 45, bottom: 55 }),
+  el("div", { "data-markdown-text-style": "assistant-message" }, "Yes", { top: 60, bottom: 80 })
+]));
+assert.equal(api.extractLatestResponseText(), "Yes");
+
+// Yuanbao uses its own markdown class inside the AI bubble.
+setPage(context, "yuanbao.tencent.com", el("div", {}, "", {}, [
+  el("div", { class: "agent-chat__bubble--ai" }, "", {}, [
+    el("div", { class: "hyc-common-markdown" }, "同意", { top: 20, bottom: 40 })
+  ]),
+  el("div", { class: "hyc-common-markdown" }, "A user message outside the AI bubble", { top: 45, bottom: 60 })
+]));
+assert.equal(api.extractLatestResponseText(), "同意");
+
+// Gemini 英文界面的 "Gemini said" 标题同样要剥掉。
+setPage(
+  context,
+  "gemini.google.com",
+  el("main", {}, "", {}, [
+    el("div", { class: "ql-editor", contenteditable: "true" }, "", { top: 90, bottom: 110 }),
+    el("message-content", {}, "Gemini said\n1. Points I Do Not Accept", { top: 20, bottom: 40 })
+  ])
+);
+assert.equal(api.extractLatestResponseText(), "1. Points I Do Not Accept");
+
+// 站点改版、写死的选择器全落空时，靠语义类名兜底，别让界面上有答案却报空。
+api.setLastSubmittedPromptText("");
+setPage(
+  context,
+  "yuanbao.tencent.com",
+  el("main", {}, "", {}, [
+    el("div", { class: "ql-editor", contenteditable: "true" }, "", { top: 240, bottom: 260 }),
+    el("div", { class: "agent-chat__message-content" }, "OK RELAXED YUANBAO", { top: 40, bottom: 80 })
+  ])
+);
+assert.equal(api.extractLatestResponseText(), "OK RELAXED YUANBAO");
+assert.equal(api.readLastExtractionDiagnostic().path, "relaxed");
+
+// 彻底抓不到时，诊断要能区分"零命中"和"命中了但全被过滤"。
+setPage(
+  context,
+  "yuanbao.tencent.com",
+  el("main", {}, "", {}, [
+    el("div", { class: "ql-editor", contenteditable: "true" }, "", { top: 240, bottom: 260 })
+  ])
+);
+assert.equal(api.extractLatestResponseText(), "");
+assert.equal(api.readLastExtractionDiagnostic().path, "none");
+assert.equal(api.readLastExtractionDiagnostic().accepted, 0);
 
 console.log("shared content response extraction validation passed");

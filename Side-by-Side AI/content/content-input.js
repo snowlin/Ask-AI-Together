@@ -335,21 +335,45 @@ function probeSendControls(site) {
 }
 
 /**
+ * 在输入框附近找发送按钮，而不是全页找第一个可见的。
+ * ChatGPT 打开 Canvas 后页面里会有两个 composer：全页找会点到另一个的按钮，
+ * 于是文本留在原输入框里，页面看起来什么都没发生。
+ */
+function findSendControlNear(inputEl, selectors) {
+  if (!inputEl || !Array.isArray(selectors) || !selectors.length) return null;
+  let scope = inputEl.parentElement;
+  for (let depth = 0; scope && depth < 4; depth += 1, scope = scope.parentElement) {
+    for (const selector of selectors) {
+      let nodes = [];
+      try {
+        nodes = Array.from(scope.querySelectorAll(selector));
+      } catch (_error) {
+        continue;
+      }
+      const hit = nodes.find((el) => isVisible(el) && isEnabled(el) && !el.contains(inputEl));
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/**
  * 提交：等发送按钮真正可用再点；等不到再试 requestSubmit / 合成 Enter。
  * 返回结构里带 via，上层据此上报真实结果，不再一律上报成功。
  */
 async function submitSend(site, inputEl, options = {}) {
   const buttonTimeout = Number(options.buttonTimeout) > 0 ? Number(options.buttonTimeout) : 2500;
   const before = probeSendControls(site);
-  const button = await waitFor(
+  const nearby = findSendControlNear(inputEl, site.sendSelectors || []);
+  const button = nearby || await waitFor(
     () => queryDeepFirstVisibleEnabled(site.sendSelectors || []),
     { timeout: buttonTimeout, interval: 80 }
   );
 
   if (button) {
     button.click();
-    oaDebug({ stage: "submit", via: "button", probe: before });
-    return { submitted: true, via: "button" };
+    oaDebug({ stage: "submit", via: nearby ? "button-near" : "button", probe: before });
+    return { submitted: true, via: nearby ? "button-near" : "button" };
   }
 
   const form = inputEl && inputEl.closest ? inputEl.closest("form") : null;

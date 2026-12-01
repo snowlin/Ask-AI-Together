@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Side-by-Side AI",
   "description": "Multi-AI prompt broadcast with multi-window tiling and local session history.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "permissions": [
     "storage",
     "declarativeNetRequest",
@@ -90,6 +90,21 @@
       ],
       "all_frames": false,
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://yuanbao.tencent.com/*"
+      ],
+      "js": [
+        "trace-probe/reply_observer.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "world": "ISOLATED"
     }
   ],
   "web_accessible_resources": [
